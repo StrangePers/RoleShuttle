@@ -290,3 +290,15 @@ operator acknowledges that OpenCode Go may still be generating and that a new
 run could use more subscription quota. Closing records the comment and the
 known outcome at that time, preserves the original request and check history,
 and leaves the closed task available for inspection.
+
+## OpenCode review tools on Windows
+
+Install the RoleShuttle wheel into the Python environment used by the RoleShuttle desktop runtime. Then run the installer with the absolute path to that runtime's `desktop.json`.
+
+```powershell
+python -m roleshuttle.opencode.install 'C:\path\to\desktop.json'
+```
+
+Restart OpenCode to load the plugin. The installer updates `plugins/roleshuttle-review.js` and `roleshuttle-review.runtime.json` in the OpenCode user configuration directory. To switch to an updated RoleShuttle environment, run the installer again with the updated desktop descriptor. Review, correction and application use the configured private profile and keep Extra Usage disabled.
+
+A review that fails before transmission can be retried with the same tool inputs in the same dialogue. If delivery is uncertain and the receipt has a provider completion ID, the adapter attempts a read-only lookup. It only recovers a complete response with verified model and subscription billing. Otherwise the receipt remains unconfirmed and the adapter prevents a second submission. Only a verified final approval can authorize application.

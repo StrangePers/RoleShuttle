@@ -17,6 +17,7 @@ COMPLETIONS = "https://opencode.ai/inference/go/openai/v1/chat/completions"
 MAX_RESPONSE = 4 * 1024 * 1024
 DEFAULT_TASK_TIMEOUT = 150
 TERMINAL_REASONS = ("stop", "length", "content_filter", "tool_calls", "function_call")
+DEFAULT_MAX_OUTPUT_TOKENS = 8192
 _key = os.environ.pop(KEY_ENV, None)
 
 
@@ -192,7 +193,7 @@ class GoStage:
             pass
         raise ValueError("OpenCode Go returned no verifiable response")
 
-    def lookup_completion(self, response_id, model):
+    def lookup_completion(self, response_id, model, *, include_result=False):
         # Go documents inference but not stored Chat Completion retrieval.
         # Probe the compatible read endpoint without starting a generation.
         if (not re.fullmatch(r"[A-Za-z0-9._:/-]{1,200}", response_id)
@@ -225,7 +226,13 @@ class GoStage:
             if isinstance(choices, list) and len(choices) == 1 and isinstance(choices[0], dict):
                 reason = choices[0].get("finish_reason")
                 if reason in TERMINAL_REASONS:
-                    return {"outcome": "terminal_completion", "finish_reason": reason}
+                    evidence = {"outcome": "terminal_completion", "finish_reason": reason}
+                    if include_result and reason == "stop":
+                        try:
+                            evidence["result"] = self.validate_completion(value, model)
+                        except ValueError:
+                            pass
+                    return evidence
         return {"outcome": "no_terminal_evidence"}
 
     def check_model(self, model):
@@ -351,18 +358,23 @@ class GoStage:
 
 
 
-    def complete(self, task_id, model, prompt, *, on_active=None, cancel_requested=None, on_request=None):
+    def complete(self, task_id, model, prompt, *, on_active=None, cancel_requested=None,
+                 on_request=None, max_output_tokens=DEFAULT_MAX_OUTPUT_TOKENS):
         authorized = self.authorized_at
         self.authorized_at = None
         if authorized is None or time.monotonic() - authorized > 15:
             raise ValueError("OpenCode Go needs a fresh subscription check")
         body={"model":model,"messages":[{"role":"user","content":prompt}],
-              "max_tokens":8192,"stream":on_active is not None}
+              "max_tokens":max_output_tokens,"stream":on_active is not None}
         if on_active is None:
             value=self.request(COMPLETIONS,body,task_id)
         else:
             body["stream_options"]={"include_usage":True}
             value = self.stream_request(body, task_id, model, on_active, cancel_requested, on_request=on_request)
+        return self.validate_completion(value, model)
+
+    @staticmethod
+    def validate_completion(value, model):
         try:
             usage = value["usage"]
             evidence = subscription_billing(usage)
