@@ -170,7 +170,10 @@ class LocalExecutionTests(unittest.TestCase):
 
             def stop_correction(*args, on_active, **kwargs):
                 on_active("go-correction-fixture")
-                raise GoStreamLimitError("timeout")
+                raise GoStreamLimitError("timeout", {
+                    "response_id": "go-correction-fixture", "finish_reason": "stop",
+                    "billing_source": "go", "balance_cost": 0,
+                })
 
             complete.side_effect = stop_correction
             with self.assertRaisesRegex(ValueError, "timed out"):
@@ -178,8 +181,9 @@ class LocalExecutionTests(unittest.TestCase):
             correction_prompt = complete.call_args.args[2]
             old = show_task(task_id)["model_operation"]
             request = {"task_id": task_id, "operation_id": old["id"]}
-            stage.return_value.lookup_completion.return_value = {"outcome": "terminal_completion", "finish_reason": "stop"}
+            self.assertEqual(old["reconciliation"]["source"], "original_stream")
             panel_action("reconcile-go", request)
+            stage.return_value.lookup_completion.assert_not_called()
 
             complete.side_effect = None
             complete.return_value = {**result, "result": self.text_patch("src/allowed.txt", "wrong", "after").decode()}

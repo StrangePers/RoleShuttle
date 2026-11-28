@@ -821,7 +821,9 @@ function displayLocalTask(task) {
     const reconciliation = operation?.reconciliation;
     if (reconciliation) {
         const messages = {
-            terminal_completion: "Provider reported a terminal completion (" + reconciliation.finish_reason + ").",
+            terminal_completion: reconciliation.source === "original_stream"
+                ? "Original stream confirmed completion (" + reconciliation.finish_reason + ") with subscription usage."
+                : "Provider reported a terminal completion (" + reconciliation.finish_reason + ").",
             http_error: "Provider lookup returned HTTP " + reconciliation.http_status + ".",
             no_terminal_evidence: "Provider lookup returned no matching terminal result.",
             unavailable: "Provider lookup was unavailable.",

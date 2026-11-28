@@ -277,8 +277,10 @@ The [fictional example](../examples/project-notes/START-HERE.md) contains an ori
 OpenCode Go uses a 4 MiB response limit and a default request timeout of 150 seconds.
 RoleShuttle records which limit stopped the stream. For a stopped request with a
 saved provider response ID, **Check Go outcome** performs a read-only lookup.
-HTTP 404 leaves the provider outcome unknown. A terminal result confirms completion
-but does not recover a patch. After confirmation, **Retry finished Go request**
+HTTP 404 leaves the provider outcome unknown. If the original stream delivered
+both the finish reason and zero-cost Go subscription usage for the same response
+before reaching a limit, RoleShuttle saves that confirmation directly. A terminal
+result confirms completion. **Retry finished Go request**
 explicitly repeats the same approved operation on the same task, after rechecking
 the project, worktree, route and subscription admission. **Close Go task manually**
 records an operator comment and retains the original request history.

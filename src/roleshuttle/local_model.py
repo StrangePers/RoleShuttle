@@ -273,7 +273,8 @@ def request_patch(task_id, prompt, snapshot, *, question_id=None, answer=None, c
                 "provider_acknowledged":False}}, "unsettled","needs_review","model_unsettled")
         except GoStreamLimitError as error:
             finish_request(task, {**operation, "stream_failure": {"reason": error.reason, "message": str(error)}},
-                           "unsettled", "needs_review", "model_unsettled")
+                           "unsettled", "needs_review", "model_unsettled",
+                           go_terminal_receipt=error.terminal_receipt)
             raise ValueError(f"Model proposal stopped. No automatic retry. {error}") from error
         except (KeyError, TypeError, ValueError, OSError, RuntimeError) as error:
             finish_request(task, operation, "unsettled", "needs_review", "model_unsettled")
@@ -411,12 +412,19 @@ def close_go(task_id, operation_id, comment):
         })
 
 
-def finish_request(task, operation, state, status, phase):
+def finish_request(task, operation, state, status, phase, *, go_terminal_receipt=None):
     with database(write=True) as db:
         current = load_task(db, task["task_id"])
         live = current.get("model_operation", {})
         if current["phase"] != "requesting_model" or live.get("id") != operation["id"]:
             raise ValueError("Task changed while model request was running")
+        if (go_terminal_receipt and live.get("provider") == "opencode_go"
+                and go_terminal_receipt["response_id"] == live.get("go_stream", {}).get("response_id")
+                and current["contract"].get("allow_extra_usage") is False):
+            operation = {**operation, "reconciliation": {
+                **go_terminal_receipt, "outcome": "terminal_completion", "source": "original_stream",
+                "checked_at": stamp(),
+            }}
         if state == "unsettled" and operation.get("interruption"):
             proof=operation["interruption"]
             if (live.get("provider")!="opencode_go" or "cancel_requested_at" not in live
