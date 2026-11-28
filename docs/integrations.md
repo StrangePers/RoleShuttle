@@ -284,5 +284,9 @@ result confirms completion. RoleShuttle also confirms when connection setup fail
 before it began sending the model request. A failure during or after sending
 requires completion evidence. **Retry Go request** explicitly repeats the same
 approved operation on the same task, after rechecking the project, worktree,
-route and subscription admission. **Close Go task manually**
-records an operator comment and retains the original request history.
+route and subscription admission. **Close Go task locally** also works when
+there is no provider response ID. When the provider outcome is unknown, the
+operator acknowledges that OpenCode Go may still be generating and that a new
+run could use more subscription quota. Closing records the comment and the
+known outcome at that time, preserves the original request and check history,
+and leaves the closed task available for inspection.

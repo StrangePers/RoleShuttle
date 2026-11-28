@@ -363,6 +363,16 @@ def cancel_model(task_id, operation_id):
 
 def _unsettled_go_operation(task, operation_id):
     operation = task.get("model_operation") or {}
+    if (task["phase"] != "model_unsettled" or task["status"] != "needs_review"
+            or task["active"] or not operation_id or operation.get("id") != operation_id
+            or operation.get("provider") != "opencode_go" or operation.get("state") != "unsettled"
+            or task["contract"].get("allow_extra_usage") is not False):
+        raise ValueError("No matching OpenCode Go request awaiting review")
+    return operation
+
+
+def _go_operation_for_reconciliation(task, operation_id):
+    operation = _unsettled_go_operation(task, operation_id)
     closed = operation.get("interruption") or {}
     response_id = (operation.get("go_stream") or {}).get("response_id")
     local_cancel = (operation.get("cancel_requested_at")
@@ -374,17 +384,13 @@ def _unsettled_go_operation(task, operation_id):
         eligible = not operation.get("go_stream") and not operation.get("go_request")
     else:
         eligible = response_id and (local_cancel or limit_failure)
-    if (task["phase"] != "model_unsettled" or task["status"] != "needs_review"
-            or task["active"] or not operation_id or operation.get("id") != operation_id
-            or operation.get("provider") != "opencode_go" or operation.get("state") != "unsettled"
-            or not eligible
-            or task["contract"].get("allow_extra_usage") is not False):
+    if not eligible:
         raise ValueError("No matching OpenCode Go request awaiting review")
     return operation
 
 
 def validate_go_retry(task, operation_id):
-    operation = _unsettled_go_operation(task, operation_id)
+    operation = _go_operation_for_reconciliation(task, operation_id)
     if operation.get("reconciliation", {}).get("outcome") not in {"terminal_completion", "not_submitted"}:
         raise ValueError("Confirm the provider finished before retrying this request")
     return operation
@@ -392,7 +398,7 @@ def validate_go_retry(task, operation_id):
 
 def reconcile_go(task_id, operation_id):
     task = show_task(task_id)
-    operation = _unsettled_go_operation(task, operation_id)
+    operation = _go_operation_for_reconciliation(task, operation_id)
     previous = operation.get("reconciliation") or {}
     if previous.get("outcome") in {"terminal_completion", "not_submitted"}:
         return task
@@ -412,14 +418,30 @@ def reconcile_go(task_id, operation_id):
         })
 
 
-def close_go(task_id, operation_id, comment):
+def close_go(task_id, operation_id, comment, *, revision, acknowledge_unknown):
     if not isinstance(comment, str) or not 1 <= len(comment.strip()) <= 4096:
         raise ValueError("Enter a closure comment of 1 to 4096 characters")
+    comment = comment.strip()
     with database(write=True) as db:
         task = load_task(db, task_id)
-        _unsettled_go_operation(task, operation_id)
+        if task["phase"] == "model_closed":
+            closure = task.get("go_closure") or {}
+            if (revision and closure.get("task_revision") == revision
+                    and closure.get("operation_id") == operation_id and closure.get("comment") == comment
+                    and (closure.get("provider_outcome") != "unknown" or acknowledge_unknown is True)):
+                return task
+            raise ValueError("This task is already closed. Refresh the task card.")
+        operation = _unsettled_go_operation(task, operation_id)
+        if task["revision"] != revision:
+            raise ValueError("Task changed before closure. Refresh the task card.")
+        outcome = (operation.get("reconciliation") or {}).get("outcome")
+        if outcome not in {"not_submitted", "terminal_completion"}:
+            outcome = "unknown"
+        if outcome == "unknown" and acknowledge_unknown is not True:
+            raise ValueError("Explicitly acknowledge the unknown provider outcome before closing.")
         return update_task(db, task, status="closed_manually", phase="model_closed", go_closure={
-            "operation_id": operation_id, "comment": comment.strip(), "closed_at": stamp(),
+            "operation_id": operation_id, "task_revision": revision, "provider_outcome": outcome,
+            "comment": comment, "closed_at": stamp(),
         })
 
 
