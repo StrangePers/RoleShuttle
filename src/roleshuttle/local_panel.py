@@ -10,7 +10,7 @@ from .codex_stage import native_client, subscription_limits
 from .local_acceptance import accept_task, check_baseline, check_task, read_check_log
 from .local_check_setup import check_setup_status, configure_checks
 from .local_execution import execute_patch, inspect_result
-from .local_model import answer_question, cancel_model, close_go, codex_route, propose_patch, reconcile_go, revise_patch
+from .local_model import answer_question, cancel_model, close_go, codex_route, propose_patch, reconcile_go, request_patch, revise_patch, validate_go_retry
 from .local_tasks import database, load_project, prepare_task, show_task
 from .local_worktrees import create_worktree
 from .mesh_stage import MeshStage
@@ -21,7 +21,7 @@ from .project_import import target_projects
 from .r28_archive import archive_card, list_archive
 
 ACTIONS = {"check-setup-status", "configure-checks", "prepare", "prepare-baseline", "launch", "status", "apply", "diff", "check", "check-baseline",
-           "check-log", "accept", "revise", "answer", "cancel", "reconcile-go", "close-go", "archive-list", "archive-card"}
+           "check-log", "accept", "revise", "answer", "cancel", "reconcile-go", "retry-go", "close-go", "archive-list", "archive-card"}
 
 
 def model_route(models=None):
@@ -174,6 +174,8 @@ def action(name, request):
             raise ValueError("No checks are registered. Add task checks before launching.")
     if name == "launch" and task["phase"] == "prepared":
         create_worktree(task_id)
+    if name == "retry-go":
+        retry = validate_go_retry(task, request.get("operation_id"))
     choice = None
     if "candidates" in panel:
         if name == "launch" and task.get("model_operation"):
@@ -212,6 +214,8 @@ def action(name, request):
     else:
         selected=panel["assignment"]
         snapshot=asyncio.run(live_snapshot(selected)) if selected["provider"]=="codex" else None
+    if name == "retry-go":
+        return request_patch(task_id, panel["prompt"], snapshot, choice=choice, retry_operation_id=retry["id"])
     if name == "launch":
         return propose_patch(task_id, panel["prompt"], snapshot, choice=choice)
     if name == "answer":

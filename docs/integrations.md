@@ -278,5 +278,7 @@ OpenCode Go uses a 4 MiB response limit and a default request timeout of 150 sec
 RoleShuttle records which limit stopped the stream. For a stopped request with a
 saved provider response ID, **Check Go outcome** performs a read-only lookup.
 HTTP 404 leaves the provider outcome unknown. A terminal result confirms completion
-but does not recover a patch or start another request. **Close Go task manually**
+but does not recover a patch. After confirmation, **Retry finished Go request**
+explicitly repeats the same approved operation on the same task, after rechecking
+the project, worktree, route and subscription admission. **Close Go task manually**
 records an operator comment and retains the original request history.

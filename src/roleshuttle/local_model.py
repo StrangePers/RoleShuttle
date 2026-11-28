@@ -80,7 +80,8 @@ def codex_route(snapshot, contract):
     return decision
 
 
-def request_patch(task_id, prompt, snapshot, *, question_id=None, answer=None, correction=None, choice=None):
+def request_patch(task_id, prompt, snapshot, *, question_id=None, answer=None, correction=None,
+                  choice=None, retry_operation_id=None):
     show_task(task_id)
     if not isinstance(prompt, str) or not prompt.strip() or len(prompt.encode("utf-8")) > MAX_INPUT - 4096:
         raise ValueError("Supply bounded task instructions and approved excerpts")
@@ -91,11 +92,22 @@ def request_patch(task_id, prompt, snapshot, *, question_id=None, answer=None, c
         existing = task.get("model_operation")
         history = task.get("model_history", [])
         operations = [*history, existing] if existing else history
+        superseded = {row.get("retried_operation_id") for row in operations}
+        current_operations = [row for row in operations if row["id"] not in superseded]
         wanted_phase = "worktree_ready"
         base_fingerprint, previous_attempt = None, None
-        if correction is not None:
+        if retry_operation_id is not None:
+            failed = validate_go_retry(task, retry_operation_id)
+            wanted_phase = "model_unsettled"
+            base_fingerprint = failed.get("base_fingerprint")
+            previous_attempt = failed.get("corrects_attempt")
+            if "correction_comment" in failed:
+                correction = (base_fingerprint, failed["correction_comment"])
+            if "answer_to" in failed:
+                question_id, answer = failed["answer_to"], failed["answer"]
+        elif correction is not None:
             fingerprint, comment = correction
-            replay = next((row for row in operations if "correction_comment" in row
+            replay = next((row for row in current_operations if "correction_comment" in row
                            and row["base_fingerprint"] == fingerprint), None)
             if replay:
                 if (replay["prompt_sha256"] == digest and replay["correction_comment"] == comment
@@ -108,7 +120,7 @@ def request_patch(task_id, prompt, snapshot, *, question_id=None, answer=None, c
             _, previous_attempt = approved_result(home, task, fingerprint)
             base_fingerprint, wanted_phase = fingerprint, "patch_applied"
         elif question_id is not None:
-            replay = next((row for row in operations if row.get("answer_to") == question_id), None)
+            replay = next((row for row in current_operations if row.get("answer_to") == question_id), None)
             if replay:
                 if (replay["prompt_sha256"] == digest and replay["answer"] == answer
                         and replay["state"] in {"returned", "needs_input"}):
@@ -131,14 +143,15 @@ def request_patch(task_id, prompt, snapshot, *, question_id=None, answer=None, c
             raise ValueError("Model proposal requires a ready writable task and Extra Usage off")
         sent_prompt = f"{INSTRUCTIONS}\nApproved paths: {contract['allowed_paths']}\n\nOriginal task:\n{prompt}"
         if existing:
-            context = earlier_context(operations)
+            context = earlier_context([row for row in current_operations if row["id"] != retry_operation_id])
             if base_fingerprint:
                 sent_prompt += "\nThe worktree reflects all prior patches. Apply the latest correction and return an incremental diff against that state."
             if correction is not None:
                 context.append({"correction_comment": correction[1]})
-            else:
+            elif question_id is not None:
                 context.append({"answer": answer})
-            sent_prompt += "\n\nEarlier model results and operator decisions (JSON):\n" + json.dumps(context, ensure_ascii=False)
+            if context:
+                sent_prompt += "\n\nEarlier model results and operator decisions (JSON):\n" + json.dumps(context, ensure_ascii=False)
         if len(sent_prompt.encode("utf-8")) > MAX_INPUT:
             raise ValueError("Approved prompt and clarifications exceed the stage limit")
         panel_input=task.get("panel_input", {})
@@ -206,6 +219,8 @@ def request_patch(task_id, prompt, snapshot, *, question_id=None, answer=None, c
             operation["correction_comment"] = correction[1]
         if question_id is not None:
             operation.update(answer_to=question_id, answer=answer)
+        if retry_operation_id is not None:
+            operation["retried_operation_id"] = retry_operation_id
         with database(write=True) as db:
             current = load_task(db, task_id)
             project = load_project(db, contract["project_id"])
@@ -216,7 +231,7 @@ def request_patch(task_id, prompt, snapshot, *, question_id=None, answer=None, c
                          or project_route_reasons(project,candidate,{"required_tools":["read","edit"]},time.time())):
                 raise ValueError("Local capability evidence changed before the model request")
             changes = {}
-            if correction is not None:
+            if correction is not None and retry_operation_id is None:
                 previous = {**current["attempts"][-1], "check_receipt": current.get("check_receipt")}
                 changes = {"attempts": [*current["attempts"][:-1], previous], "check_receipt": None}
             task = update_task(db, current, phase="requesting_model", status="running", active=True,
@@ -353,6 +368,13 @@ def _unsettled_go_operation(task, operation_id):
             or not response_id or not (local_cancel or limit_failure)
             or task["contract"].get("allow_extra_usage") is not False):
         raise ValueError("No matching OpenCode Go request awaiting review")
+    return operation
+
+
+def validate_go_retry(task, operation_id):
+    operation = _unsettled_go_operation(task, operation_id)
+    if operation.get("reconciliation", {}).get("outcome") != "terminal_completion":
+        raise ValueError("Confirm the provider finished before retrying this request")
     return operation
 
 

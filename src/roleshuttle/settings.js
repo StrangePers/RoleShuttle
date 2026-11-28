@@ -866,6 +866,7 @@ function refreshLocalControls() {
         cancel: phase === "requesting_model" &&
             (model_operation?.native_turn || model_operation?.go_stream) && !model_operation.cancel_requested_at,
         "reconcile-go": awaitingGoReview && model_operation.reconciliation?.outcome !== "terminal_completion",
+        "retry-go": awaitingGoReview && panel_input && model_operation.reconciliation?.outcome === "terminal_completion",
         "close-go": awaitingGoReview,
         answer: phase === "waiting_model_input" && panel_input,
         apply: ["worktree_ready", "model_revision_ready"].includes(phase) && model_operation?.state === "returned",
