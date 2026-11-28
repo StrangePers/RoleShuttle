@@ -163,7 +163,8 @@ def action(name, request):
     if name == "reconcile-go":
         return reconcile_go(task_id, request.get("operation_id"))
     if name == "close-go":
-        return close_go(task_id, request.get("operation_id"), request.get("comment"))
+        return close_go(task_id, request.get("operation_id"), request.get("comment"),
+                        revision=request.get("revision"), acknowledge_unknown=request.get("acknowledge_unknown"))
     if task["phase"] == "model_closed":
         raise ValueError("This task is closed manually. Its saved history is read-only.")
     panel = task.get("panel_input")

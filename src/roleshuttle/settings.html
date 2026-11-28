@@ -72,7 +72,14 @@
         <span id="local-go-request-hint" hidden>Set the Go workspace in Advanced settings before launching a task to enable its link.</span>
       </p>
       <pre id="local-go-closure" hidden></pre>
-      <label id="local-go-close-label" hidden>Closure comment <textarea id="local-go-close-comment" rows="3" maxlength="4096" required></textarea></label>
+      <fieldset id="local-go-close-label" hidden>
+        <legend>Close OpenCode Go task locally</legend>
+        <label>Closure comment <textarea id="local-go-close-comment" rows="3" maxlength="4096" required></textarea></label>
+        <div id="local-go-close-risk" hidden>
+          <p id="local-go-close-warning">OpenCode Go may still be generating. Closing affects only the local task. A new run could start a second generation and use subscription quota.</p>
+          <label><input id="local-go-close-acknowledge" type="checkbox" aria-describedby="local-go-close-warning"> I understand the provider outcome is unknown</label>
+        </div>
+      </fieldset>
       <label id="local-message-label" hidden>Answer or revision comment <textarea id="local-message" rows="3" maxlength="4096"></textarea></label>
       <label id="local-proof-label" hidden>Project acceptance evidence JSON <textarea id="local-proof" rows="3"></textarea></label>
       <p id="local-check-setup-status" role="status" hidden></p>
@@ -101,7 +108,7 @@
         <button type="button" data-action="cancel" hidden>Stop active request</button>
         <button type="button" data-action="reconcile-go" hidden>Check Go outcome</button>
         <button type="button" data-action="retry-go" hidden>Retry Go request</button>
-        <button type="button" data-action="close-go" hidden>Close Go task manually</button>
+        <button type="button" data-action="close-go" hidden>Close Go task locally</button>
         <button type="button" data-action="answer" hidden>Send answer</button>
         <button type="button" data-action="apply" hidden>Apply model patch</button>
         <button type="button" data-action="diff" hidden>Review diff</button>

@@ -244,6 +244,64 @@ class LocalExecutionTests(unittest.TestCase):
                     retry_stage.return_value.authorize.assert_called_once()
                     retry_stage.return_value.complete.assert_called_once()
 
+    def test_close_unknown_go_correction_keeps_history_and_never_retries(self):
+        check = {"id": "verify", "argv": [sys.executable, "-I", "-c", "raise SystemExit(1)"]}
+        register_project({**self.project, "checks": [check], "external_code_allowed": True,
+                          "automatic_cloud": ["opencode_go"]}, self.project_revision)
+        prompt = "Approved fixture"
+        assignment = {"provider": "opencode_go", "model_id": "fixture"}
+        task_id = prepare_task(self.contract, panel_input={"assignment": assignment, "prompt": prompt})["task_id"]
+        task = create_worktree(task_id)
+        worktree = Path(task["worktree"])
+        with patch("roleshuttle.local_model.configured_stage") as stage:
+            complete = stage.return_value.complete
+            complete.return_value = {"status": "returned", "model": "fixture", "effort": None,
+                                     "result": self.text_patch("src/allowed.txt", "before", "wrong").decode()}
+            propose_patch(task_id, prompt, None)
+            panel_action("apply", {"task_id": task_id})
+            fp = inspect_result(task_id)["fingerprint"]
+            failed = check_task(task_id, fp)
+
+            def early_disconnect(*args, **kwargs):
+                active = show_task(task_id)
+                with self.assertRaisesRegex(ValueError, "No matching"):
+                    panel_action("close-go", {"task_id": task_id, "revision": active["revision"],
+                                 "operation_id": active["model_operation"]["id"],
+                                 "comment": "Abandon locally", "acknowledge_unknown": True})
+                raise ValueError("Stream disconnected before any response ID")
+
+            complete.side_effect = early_disconnect
+            with self.assertRaisesRegex(ValueError, "disconnected"):
+                revise_patch(task_id, prompt, None, fp, "Change wrong to after.")
+            current = show_task(task_id)
+            operation = current["model_operation"]
+            self.assertNotIn("go_stream", operation)
+            self.assertNotIn("go_request", operation)
+            request = {"task_id": task_id, "revision": current["revision"], "operation_id": operation["id"],
+                       "comment": "Abandon locally", "acknowledge_unknown": True}
+            with self.assertRaisesRegex(ValueError, "confirm|acknowledge"):
+                panel_action("close-go", {**request, "acknowledge_unknown": False})
+            with self.assertRaisesRegex(ValueError, "Refresh"):
+                panel_action("close-go", {**request, "revision": failed["revision"]})
+            with self.assertRaisesRegex(ValueError, "No matching"):
+                panel_action("retry-go", request)
+            closed = panel_action("close-go", request)
+            self.assertEqual(closed["phase"], "model_closed")
+            self.assertEqual(closed["status"], "closed_manually")
+            self.assertEqual(closed["go_closure"]["provider_outcome"], "unknown")
+            self.assertEqual(closed["model_operation"], operation)
+            self.assertEqual(closed["model_history"], current["model_history"])
+            self.assertEqual(closed["attempts"][-1]["check_receipt"], failed["check_receipt"])
+            self.assertEqual(panel_action("close-go", request), closed)
+            with self.assertRaises(ValueError):
+                panel_action("close-go", {**request, "comment": "Different decision"})
+            with self.assertRaises(ValueError):
+                panel_action("retry-go", request)
+            with self.assertRaises(ValueError):
+                panel_action("launch", request)
+            self.assertEqual(complete.call_count, 2)
+        self.assertEqual((worktree / "src/allowed.txt").read_text().strip(), "wrong")
+
     def test_panel_baseline_check_uses_pinned_clean_worktree(self):
         check = {"id": "python-unit", "argv": [sys.executable, "-I", "-S", "-c",
                  "from pathlib import Path; assert Path('src/allowed.txt').read_bytes() == b'before\\n'"]}

@@ -785,6 +785,7 @@ function displayLocalTask(task) {
         localField("go-close-comment").value = "";
     }
     if (localTask?.revision !== task.revision) {
+        localField("go-close-acknowledge").checked = false;
         localFingerprint = undefined;
         localField("diff").hidden = true;
         localField("check-log").hidden = true;
@@ -838,6 +839,9 @@ function displayLocalTask(task) {
             " Checked " + new Date(reconciliation.checked_at).toLocaleString() + ".";
     }
     const closure = task.go_closure;
+    if (closure?.provider_outcome === "unknown") {
+        localField("status").textContent = "Task status: Closed manually · Provider outcome unknown";
+    }
     const closureNote = localField("go-closure");
     closureNote.hidden = !closure;
     closureNote.textContent = closure
@@ -866,10 +870,15 @@ function refreshLocalControls() {
         (["size_limit", "timeout"].includes(model_operation.stream_failure?.reason) ||
          (model_operation.interruption?.local_connection_closed &&
           model_operation.interruption.provider_acknowledged === false));
-    const awaitingGoReview = phase === "model_unsettled" && status === "needs_review" &&
-        model_operation?.provider === "opencode_go" && (outcome === "not_submitted" ? notSubmitted : lookupEligible);
+    const closable = phase === "model_unsettled" && status === "needs_review" && !localTask.active &&
+        contract.allow_extra_usage === false && model_operation?.provider === "opencode_go" &&
+        model_operation.state === "unsettled";
+    const awaitingGoReview = closable && (outcome === "not_submitted" ? notSubmitted : lookupEligible);
     const retryReady = notSubmitted || outcome === "terminal_completion";
-    localField("go-close-label").hidden = !awaitingGoReview;
+    const confirmationRequired = closable && !retryReady;
+    localField("go-close-label").hidden = !closable;
+    localField("go-close-risk").hidden = !confirmationRequired;
+    localField("go-close-acknowledge").required = confirmationRequired;
     const visible = {
         launch: panel_input && (phase === "prepared" || phase === "worktree_ready" && !model_operation),
         status: true,
@@ -877,7 +886,7 @@ function refreshLocalControls() {
             (model_operation?.native_turn || model_operation?.go_stream) && !model_operation.cancel_requested_at,
         "reconcile-go": awaitingGoReview && !retryReady,
         "retry-go": awaitingGoReview && panel_input && retryReady,
-        "close-go": awaitingGoReview,
+        "close-go": closable,
         answer: phase === "waiting_model_input" && panel_input,
         apply: ["worktree_ready", "model_revision_ready"].includes(phase) && model_operation?.state === "returned",
         diff: review,
@@ -1012,7 +1021,11 @@ localField("actions").addEventListener("click", async event => {
         const comment = localField("go-close-comment");
         comment.setCustomValidity(comment.value.trim() ? "" : "Enter a closure comment.");
         if (!comment.reportValidity()) return;
+        const acknowledge = localField("go-close-acknowledge");
+        if (!acknowledge.reportValidity()) return;
         body.comment = comment.value.trim();
+        body.revision = localTask.revision;
+        body.acknowledge_unknown = acknowledge.checked;
     }
     try {
         if (action === "accept" && localField("proof").value.trim()) body.proof = JSON.parse(localField("proof").value);
