@@ -10,7 +10,9 @@ from uuid import uuid4
 from . import advanced_settings
 from .codex_cancel import interruption_confirmed
 from .codex_stage import codex_stage
-from .go_stage import DEFAULT_TASK_TIMEOUT, GoClientDisconnected, GoStreamLimitError, configured, configured_stage
+from .go_stage import (
+    DEFAULT_TASK_TIMEOUT, GoClientDisconnected, GoRequestNotSubmitted, GoStreamLimitError, configured, configured_stage,
+)
 from .local import MAX_INPUT
 from .local_acceptance import approved_result
 from .local_execution import _review, validate_patch
@@ -271,6 +273,11 @@ def request_patch(task_id, prompt, snapshot, *, question_id=None, answer=None, c
             return finish_request(task,{**operation,"interruption":{
                 "response_id":error.response_id,"local_connection_closed":True,
                 "provider_acknowledged":False}}, "unsettled","needs_review","model_unsettled")
+        except GoRequestNotSubmitted as error:
+            finish_request(task, {**operation, "reconciliation": {
+                "outcome": "not_submitted", "reason": error.not_submitted_reason, "checked_at": stamp(),
+            }}, "unsettled", "needs_review", "model_unsettled")
+            raise ValueError(f"Model proposal stopped. No automatic retry. {error}") from error
         except GoStreamLimitError as error:
             finish_request(task, {**operation, "stream_failure": {"reason": error.reason, "message": str(error)}},
                            "unsettled", "needs_review", "model_unsettled",
@@ -363,10 +370,14 @@ def _unsettled_go_operation(task, operation_id):
                     and closed.get("local_connection_closed") is True
                     and closed.get("provider_acknowledged") is False)
     limit_failure = (operation.get("stream_failure") or {}).get("reason") in {"size_limit", "timeout"}
+    if operation.get("reconciliation", {}).get("outcome") == "not_submitted":
+        eligible = not operation.get("go_stream") and not operation.get("go_request")
+    else:
+        eligible = response_id and (local_cancel or limit_failure)
     if (task["phase"] != "model_unsettled" or task["status"] != "needs_review"
             or task["active"] or not operation_id or operation.get("id") != operation_id
             or operation.get("provider") != "opencode_go" or operation.get("state") != "unsettled"
-            or not response_id or not (local_cancel or limit_failure)
+            or not eligible
             or task["contract"].get("allow_extra_usage") is not False):
         raise ValueError("No matching OpenCode Go request awaiting review")
     return operation
@@ -374,7 +385,7 @@ def _unsettled_go_operation(task, operation_id):
 
 def validate_go_retry(task, operation_id):
     operation = _unsettled_go_operation(task, operation_id)
-    if operation.get("reconciliation", {}).get("outcome") != "terminal_completion":
+    if operation.get("reconciliation", {}).get("outcome") not in {"terminal_completion", "not_submitted"}:
         raise ValueError("Confirm the provider finished before retrying this request")
     return operation
 
@@ -382,10 +393,10 @@ def validate_go_retry(task, operation_id):
 def reconcile_go(task_id, operation_id):
     task = show_task(task_id)
     operation = _unsettled_go_operation(task, operation_id)
-    response_id = operation["go_stream"]["response_id"]
     previous = operation.get("reconciliation") or {}
-    if previous.get("outcome") == "terminal_completion":
+    if previous.get("outcome") in {"terminal_completion", "not_submitted"}:
         return task
+    response_id = operation["go_stream"]["response_id"]
 
     if configured():
         evidence = configured_stage().lookup_completion(response_id, operation["model"])

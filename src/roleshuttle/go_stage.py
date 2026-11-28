@@ -57,6 +57,15 @@ class GoClientDisconnected(ValueError):
         self.response_id = response_id
 
 
+class GoRequestNotSubmitted(ValueError):
+    def __init__(self, reason):
+        message = ("OpenCode Go connection timed out before the model request was sent"
+                   if reason == "connect_timeout" else
+                   "OpenCode Go could not connect before the model request was sent")
+        super().__init__(message)
+        self.not_submitted_reason = reason
+
+
 def stream_events(response, deadline):
     remaining = MAX_RESPONSE
     data = []
@@ -286,13 +295,22 @@ class GoStage:
                      "Accept-Encoding":"identity","Content-Type":"application/json",
                      "X-OpenCode-Session":session,"User-Agent":"RoleShuttle/1.0"}
             deadline=time.monotonic()+self.task_timeout
-            connection.request("POST",target.path,body=json.dumps(body,ensure_ascii=False).encode("utf-8"),
-                               headers=headers)
+            try:
+                connection.connect()
+            except TimeoutError:
+                raise GoRequestNotSubmitted("connect_timeout") from None
+            except (OSError, HTTPException):
+                raise GoRequestNotSubmitted("connect_error") from None
+            if time.monotonic() >= deadline:
+                raise GoRequestNotSubmitted("connect_timeout")
             sock=connection.sock
             if sock is None:
-                raise ValueError("OpenCode Go connection was unavailable")
+                raise GoRequestNotSubmitted("connect_error")
+            connection.auto_open = 0
             watcher=Thread(target=watch,args=(sock,),daemon=True)
             watcher.start()
+            connection.request("POST",target.path,body=json.dumps(body,ensure_ascii=False).encode("utf-8"),
+                               headers=headers)
             with connection.getresponse() as response:
                 log_id = response.getheader("x-opencode-log-id", "")
                 if on_request and re.fullmatch(

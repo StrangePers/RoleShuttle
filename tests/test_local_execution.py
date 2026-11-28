@@ -199,6 +199,51 @@ class LocalExecutionTests(unittest.TestCase):
         self.assertTrue(check_task(task_id, new_fp)["check_receipt"]["passed"])
         self.assertEqual(accept_task(task_id, new_fp)["status"], "accepted")
 
+    def test_go_retry_without_provider_evidence_requires_proof_no_post_was_attempted(self):
+        from roleshuttle.go_stage import GoStage
+
+        register_project({**self.project, "external_code_allowed": True, "automatic_cloud": ["opencode_go"]},
+                         self.project_revision)
+        assignment = {"provider": "opencode_go", "model_id": "fixture"}
+        prompt = "Approved fixture"
+        for failure_step in ("connect", "request"):
+            with self.subTest(failure_step=failure_step):
+                task_id = prepare_task(self.contract, panel_input={"assignment": assignment, "prompt": prompt})["task_id"]
+                create_worktree(task_id)
+                stage = GoStage("fixture-key")
+                with (patch.object(stage, "authorize", side_effect=lambda: setattr(stage, "authorized_at", time.monotonic())),
+                      patch("roleshuttle.local_model.configured_stage", return_value=stage),
+                      patch("roleshuttle.go_stage.HTTPSConnection") as factory):
+                    connection = factory.return_value
+                    getattr(connection, failure_step).side_effect = ConnectionResetError
+                    connection.getresponse.side_effect = ConnectionResetError
+                    with self.assertRaises(ValueError):
+                        propose_patch(task_id, prompt, None)
+                saved = show_task(task_id)
+                operation = saved["model_operation"]
+                request = {"task_id": task_id, "operation_id": operation["id"]}
+                self.assertEqual(saved["phase"], "model_unsettled")
+                self.assertNotIn("go_stream", operation)
+                with patch("roleshuttle.local_model.configured_stage") as retry_stage:
+                    if failure_step == "request":
+                        with self.assertRaisesRegex(ValueError, "No matching"):
+                            panel_action("retry-go", request)
+                        retry_stage.assert_not_called()
+                        continue
+                    self.assertEqual(operation["reconciliation"]["outcome"], "not_submitted")
+                    self.assertEqual(panel_action("reconcile-go", request), saved)
+                    retry_stage.return_value.complete.return_value = {
+                        "status": "returned", "model": "fixture", "effort": None,
+                        "result": self.text_patch("src/allowed.txt", "before", "after").decode(),
+                    }
+                    retried = panel_action("retry-go", request)
+                    self.assertEqual(retried["task_id"], task_id)
+                    self.assertEqual(retried["model_operation"]["retried_operation_id"], operation["id"])
+                    self.assertEqual(retried["model_history"][-1], operation)
+                    self.assertFalse(retried["model_operation"]["allow_extra_usage"])
+                    retry_stage.return_value.authorize.assert_called_once()
+                    retry_stage.return_value.complete.assert_called_once()
+
     def test_panel_baseline_check_uses_pinned_clean_worktree(self):
         check = {"id": "python-unit", "argv": [sys.executable, "-I", "-S", "-c",
                  "from pathlib import Path; assert Path('src/allowed.txt').read_bytes() == b'before\\n'"]}
