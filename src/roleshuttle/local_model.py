@@ -338,25 +338,27 @@ def cancel_model(task_id, operation_id):
         return update_task(db, task, model_operation={**operation, "cancel_requested_at": stamp()})
 
 
-def _cancelled_go_operation(task, operation_id):
+def _unsettled_go_operation(task, operation_id):
     operation = task.get("model_operation") or {}
     closed = operation.get("interruption") or {}
     response_id = (operation.get("go_stream") or {}).get("response_id")
+    local_cancel = (operation.get("cancel_requested_at")
+                    and closed.get("response_id") == response_id
+                    and closed.get("local_connection_closed") is True
+                    and closed.get("provider_acknowledged") is False)
+    limit_failure = (operation.get("stream_failure") or {}).get("reason") in {"size_limit", "timeout"}
     if (task["phase"] != "model_unsettled" or task["status"] != "needs_review"
             or task["active"] or not operation_id or operation.get("id") != operation_id
             or operation.get("provider") != "opencode_go" or operation.get("state") != "unsettled"
-            or not operation.get("cancel_requested_at") or not response_id
-            or closed.get("response_id") != response_id
-            or closed.get("local_connection_closed") is not True
-            or closed.get("provider_acknowledged") is not False
+            or not response_id or not (local_cancel or limit_failure)
             or task["contract"].get("allow_extra_usage") is not False):
-        raise ValueError("No matching cancelled OpenCode Go request awaiting review")
+        raise ValueError("No matching OpenCode Go request awaiting review")
     return operation
 
 
 def reconcile_go(task_id, operation_id):
     task = show_task(task_id)
-    operation = _cancelled_go_operation(task, operation_id)
+    operation = _unsettled_go_operation(task, operation_id)
     response_id = operation["go_stream"]["response_id"]
     previous = operation.get("reconciliation") or {}
     if previous.get("outcome") == "terminal_completion":
@@ -381,7 +383,7 @@ def close_go(task_id, operation_id, comment):
         raise ValueError("Enter a closure comment of 1 to 4096 characters")
     with database(write=True) as db:
         task = load_task(db, task_id)
-        _cancelled_go_operation(task, operation_id)
+        _unsettled_go_operation(task, operation_id)
         return update_task(db, task, status="closed_manually", phase="model_closed", go_closure={
             "operation_id": operation_id, "comment": comment.strip(), "closed_at": stamp(),
         })

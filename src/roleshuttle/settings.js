@@ -855,8 +855,10 @@ function refreshLocalControls() {
     const {phase, status, contract, panel_input, model_operation} = localTask;
     const review = phase === "patch_applied";
     const awaitingGoReview = phase === "model_unsettled" && status === "needs_review" &&
-        model_operation?.provider === "opencode_go" && model_operation.interruption?.local_connection_closed &&
-        model_operation.interruption.provider_acknowledged === false;
+        model_operation?.provider === "opencode_go" && model_operation.go_stream?.response_id &&
+        (["size_limit", "timeout"].includes(model_operation.stream_failure?.reason) ||
+         (model_operation.interruption?.local_connection_closed &&
+          model_operation.interruption.provider_acknowledged === false));
     localField("go-close-label").hidden = !awaitingGoReview;
     const visible = {
         launch: panel_input && (phase === "prepared" || phase === "worktree_ready" && !model_operation),

@@ -89,8 +89,12 @@ class LocalExecutionTests(unittest.TestCase):
                 task_id = task["task_id"]
                 create_worktree(task_id)
                 error = GoStreamLimitError(reason)
+                def fail_after_activity(*args, on_active, **kwargs):
+                    on_active("go-limit-fixture")
+                    raise error
+
                 with patch("roleshuttle.local_model.configured_stage") as stage:
-                    stage.return_value.complete.side_effect = error
+                    stage.return_value.complete.side_effect = fail_after_activity
                     with self.assertRaisesRegex(ValueError, str(error)):
                         propose_patch(task_id, "Approved fixture", None)
                 saved = show_task(task_id)
@@ -98,6 +102,27 @@ class LocalExecutionTests(unittest.TestCase):
                 self.assertFalse(saved["active"])
                 self.assertEqual(saved["model_operation"]["stream_failure"],
                                  {"reason": reason, "message": str(error)})
+
+                operation_id = saved["model_operation"]["id"]
+                request = {"task_id": task_id, "operation_id": operation_id}
+                with (patch("roleshuttle.local_model.configured", return_value=True),
+                      patch("roleshuttle.local_model.configured_stage") as stage):
+                    lookup = stage.return_value.lookup_completion
+                    lookup.side_effect = [
+                        {"outcome": "http_error", "http_status": 404},
+                        {"outcome": "terminal_completion", "finish_reason": "stop"},
+                    ]
+                    first = panel_action("reconcile-go", request)
+                    self.assertEqual(first["phase"], "model_unsettled")
+                    self.assertEqual(first["model_operation"]["reconciliation"]["http_status"], 404)
+                    with self.assertRaisesRegex(ValueError, "already has a model request"):
+                        propose_patch(task_id, "Approved fixture", None)
+                    second = panel_action("reconcile-go", request)
+                    self.assertEqual(second["model_operation"]["reconciliation"]["outcome"], "terminal_completion")
+                    self.assertEqual(panel_action("reconcile-go", request), second)
+                    self.assertEqual(lookup.call_count, 2)
+                    lookup.assert_called_with("go-limit-fixture", "fixture")
+                    stage.return_value.complete.assert_not_called()
 
     def test_panel_baseline_check_uses_pinned_clean_worktree(self):
         check = {"id": "python-unit", "argv": [sys.executable, "-I", "-S", "-c",
