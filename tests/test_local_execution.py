@@ -80,24 +80,169 @@ class LocalExecutionTests(unittest.TestCase):
         return task, item
 
     def test_go_stream_limit_reason_is_saved_on_the_task(self):
-        register_project({**self.project, "external_code_allowed": True, "automatic_cloud": ["opencode_go"]},
+        check = {"id": "verify", "argv": [sys.executable, "-I", "-c",
+                  "from pathlib import Path; assert Path('src/allowed.txt').read_text().strip() == 'after'"]}
+        register_project({**self.project, "checks": [check], "external_code_allowed": True,
+                          "automatic_cloud": ["opencode_go"]},
                          self.project_revision)
         assignment = {"provider": "opencode_go", "model_id": "fixture"}
         for reason in ("size_limit", "timeout"):
             with self.subTest(reason=reason):
-                task = prepare_task(self.contract, panel_input={"assignment": assignment})
+                task = prepare_task(self.contract, panel_input={"assignment": assignment, "prompt": "Approved fixture"})
                 task_id = task["task_id"]
                 create_worktree(task_id)
                 error = GoStreamLimitError(reason)
+                def fail_after_activity(*args, on_active, **kwargs):
+                    on_active("go-limit-fixture")
+                    raise error
+
                 with patch("roleshuttle.local_model.configured_stage") as stage:
-                    stage.return_value.complete.side_effect = error
+                    stage.return_value.complete.side_effect = fail_after_activity
                     with self.assertRaisesRegex(ValueError, str(error)):
                         propose_patch(task_id, "Approved fixture", None)
+                    original_prompt = stage.return_value.complete.call_args.args[2]
                 saved = show_task(task_id)
                 self.assertEqual(saved["phase"], "model_unsettled")
                 self.assertFalse(saved["active"])
                 self.assertEqual(saved["model_operation"]["stream_failure"],
                                  {"reason": reason, "message": str(error)})
+
+                operation_id = saved["model_operation"]["id"]
+                request = {"task_id": task_id, "operation_id": operation_id}
+                with (patch("roleshuttle.local_model.configured", return_value=True),
+                      patch("roleshuttle.local_model.configured_stage") as stage):
+                    lookup = stage.return_value.lookup_completion
+                    lookup.side_effect = [
+                        {"outcome": "http_error", "http_status": 404},
+                        {"outcome": "terminal_completion", "finish_reason": "stop"},
+                    ]
+                    first = panel_action("reconcile-go", request)
+                    self.assertEqual(first["phase"], "model_unsettled")
+                    self.assertEqual(first["model_operation"]["reconciliation"]["http_status"], 404)
+                    with self.assertRaisesRegex(ValueError, "already has a model request"):
+                        propose_patch(task_id, "Approved fixture", None)
+                    with self.assertRaisesRegex(ValueError, "Confirm the provider finished"):
+                        panel_action("retry-go", request)
+                    second = panel_action("reconcile-go", request)
+                    self.assertEqual(second["model_operation"]["reconciliation"]["outcome"], "terminal_completion")
+                    self.assertEqual(panel_action("reconcile-go", request), second)
+                    self.assertEqual(lookup.call_count, 2)
+                    lookup.assert_called_with("go-limit-fixture", "fixture")
+                    stage.return_value.complete.assert_not_called()
+                    stage.return_value.complete.return_value = {
+                        "status": "returned", "model": "fixture", "effort": None,
+                        "result": self.text_patch("src/allowed.txt", "before", "after").decode(),
+                    }
+                    retried = panel_action("retry-go", request)
+                    self.assertEqual(retried["task_id"], task_id)
+                    self.assertEqual(retried["model_operation"]["retried_operation_id"], operation_id)
+                    self.assertFalse(retried["model_operation"]["allow_extra_usage"])
+                    self.assertEqual(retried["model_history"][-1]["id"], operation_id)
+                    with self.assertRaisesRegex(ValueError, "No matching OpenCode Go request"):
+                        panel_action("retry-go", request)
+                    stage.return_value.complete.assert_called_once()
+                    self.assertEqual(stage.return_value.complete.call_args.args[2], original_prompt)
+                panel_action("apply", {"task_id": task_id})
+                fp = inspect_result(task_id)["fingerprint"]
+                self.assertTrue(check_task(task_id, fp)["check_receipt"]["passed"])
+                self.assertEqual(accept_task(task_id, fp)["status"], "accepted")
+
+    def test_go_retry_resumes_correction_and_keeps_the_failed_check(self):
+        check = {"id": "verify", "argv": [sys.executable, "-I", "-c",
+                 "from pathlib import Path; assert Path('src/allowed.txt').read_text().strip() == 'after'"]}
+        register_project({**self.project, "checks": [check], "external_code_allowed": True,
+                          "automatic_cloud": ["opencode_go"]}, self.project_revision)
+        prompt = "Approved fixture"
+        task_id = prepare_task(self.contract, panel_input={
+            "assignment": {"provider": "opencode_go", "model_id": "fixture"}, "prompt": prompt,
+        })["task_id"]
+        create_worktree(task_id)
+        result = {"status": "returned", "model": "fixture", "effort": None}
+        with (patch("roleshuttle.local_model.configured", return_value=True),
+              patch("roleshuttle.local_model.configured_stage") as stage):
+            complete = stage.return_value.complete
+            complete.return_value = {**result, "result": self.text_patch("src/allowed.txt", "before", "wrong").decode()}
+            propose_patch(task_id, prompt, None)
+            panel_action("apply", {"task_id": task_id})
+            fp = inspect_result(task_id)["fingerprint"]
+            failed = check_task(task_id, fp)["check_receipt"]
+            self.assertFalse(failed["passed"])
+
+            def stop_correction(*args, on_active, **kwargs):
+                on_active("go-correction-fixture")
+                raise GoStreamLimitError("timeout", {
+                    "response_id": "go-correction-fixture", "finish_reason": "stop",
+                    "billing_source": "go", "balance_cost": 0,
+                })
+
+            complete.side_effect = stop_correction
+            with self.assertRaisesRegex(ValueError, "timed out"):
+                revise_patch(task_id, prompt, None, fp, "Change wrong to after.")
+            correction_prompt = complete.call_args.args[2]
+            old = show_task(task_id)["model_operation"]
+            request = {"task_id": task_id, "operation_id": old["id"]}
+            self.assertEqual(old["reconciliation"]["source"], "original_stream")
+            panel_action("reconcile-go", request)
+            stage.return_value.lookup_completion.assert_not_called()
+
+            complete.side_effect = None
+            complete.return_value = {**result, "result": self.text_patch("src/allowed.txt", "wrong", "after").decode()}
+            retried = panel_action("retry-go", request)
+            self.assertEqual(complete.call_args.args[2], correction_prompt)
+            self.assertEqual(retried["phase"], "model_revision_ready")
+            self.assertEqual(retried["attempts"][-1]["check_receipt"], failed)
+            self.assertEqual(retried["model_operation"]["base_fingerprint"], fp)
+
+        panel_action("apply", {"task_id": task_id})
+        new_fp = inspect_result(task_id)["fingerprint"]
+        self.assertNotEqual(new_fp, fp)
+        self.assertTrue(check_task(task_id, new_fp)["check_receipt"]["passed"])
+        self.assertEqual(accept_task(task_id, new_fp)["status"], "accepted")
+
+    def test_go_retry_without_provider_evidence_requires_proof_no_post_was_attempted(self):
+        from roleshuttle.go_stage import GoStage
+
+        register_project({**self.project, "external_code_allowed": True, "automatic_cloud": ["opencode_go"]},
+                         self.project_revision)
+        assignment = {"provider": "opencode_go", "model_id": "fixture"}
+        prompt = "Approved fixture"
+        for failure_step in ("connect", "request"):
+            with self.subTest(failure_step=failure_step):
+                task_id = prepare_task(self.contract, panel_input={"assignment": assignment, "prompt": prompt})["task_id"]
+                create_worktree(task_id)
+                stage = GoStage("fixture-key")
+                with (patch.object(stage, "authorize", side_effect=lambda: setattr(stage, "authorized_at", time.monotonic())),
+                      patch("roleshuttle.local_model.configured_stage", return_value=stage),
+                      patch("roleshuttle.go_stage.HTTPSConnection") as factory):
+                    connection = factory.return_value
+                    getattr(connection, failure_step).side_effect = ConnectionResetError
+                    connection.getresponse.side_effect = ConnectionResetError
+                    with self.assertRaises(ValueError):
+                        propose_patch(task_id, prompt, None)
+                saved = show_task(task_id)
+                operation = saved["model_operation"]
+                request = {"task_id": task_id, "operation_id": operation["id"]}
+                self.assertEqual(saved["phase"], "model_unsettled")
+                self.assertNotIn("go_stream", operation)
+                with patch("roleshuttle.local_model.configured_stage") as retry_stage:
+                    if failure_step == "request":
+                        with self.assertRaisesRegex(ValueError, "No matching"):
+                            panel_action("retry-go", request)
+                        retry_stage.assert_not_called()
+                        continue
+                    self.assertEqual(operation["reconciliation"]["outcome"], "not_submitted")
+                    self.assertEqual(panel_action("reconcile-go", request), saved)
+                    retry_stage.return_value.complete.return_value = {
+                        "status": "returned", "model": "fixture", "effort": None,
+                        "result": self.text_patch("src/allowed.txt", "before", "after").decode(),
+                    }
+                    retried = panel_action("retry-go", request)
+                    self.assertEqual(retried["task_id"], task_id)
+                    self.assertEqual(retried["model_operation"]["retried_operation_id"], operation["id"])
+                    self.assertEqual(retried["model_history"][-1], operation)
+                    self.assertFalse(retried["model_operation"]["allow_extra_usage"])
+                    retry_stage.return_value.authorize.assert_called_once()
+                    retry_stage.return_value.complete.assert_called_once()
 
     def test_panel_baseline_check_uses_pinned_clean_worktree(self):
         check = {"id": "python-unit", "argv": [sys.executable, "-I", "-S", "-c",

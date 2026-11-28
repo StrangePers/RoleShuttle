@@ -16,6 +16,7 @@ STATUS = "https://opencode.ai/console/api/go/status"
 COMPLETIONS = "https://opencode.ai/inference/go/openai/v1/chat/completions"
 MAX_RESPONSE = 4 * 1024 * 1024
 DEFAULT_TASK_TIMEOUT = 150
+TERMINAL_REASONS = ("stop", "length", "content_filter", "tool_calls", "function_call")
 _key = os.environ.pop(KEY_ENV, None)
 
 
@@ -44,15 +45,25 @@ class GoStreamLimitError(ValueError):
         "timeout": "OpenCode Go stream timed out",
     }
 
-    def __init__(self, reason):
+    def __init__(self, reason, terminal_receipt=None):
         super().__init__(self.messages[reason])
         self.reason = reason
+        self.terminal_receipt = terminal_receipt
 
 
 class GoClientDisconnected(ValueError):
     def __init__(self, response_id):
         super().__init__("Go connection closed locally; provider cancellation is unconfirmed")
         self.response_id = response_id
+
+
+class GoRequestNotSubmitted(ValueError):
+    def __init__(self, reason):
+        message = ("OpenCode Go connection timed out before the model request was sent"
+                   if reason == "connect_timeout" else
+                   "OpenCode Go could not connect before the model request was sent")
+        super().__init__(message)
+        self.not_submitted_reason = reason
 
 
 def stream_events(response, deadline):
@@ -77,9 +88,18 @@ def stream_events(response, deadline):
             data.clear()
 
 
-def parse_stream(response, model, on_active, *, deadline=None, on_terminal=None):
+def subscription_billing(usage):
+    billing = usage["opencode"]["billing_source"]
+    cost = usage["cost"]
+    if billing not in ("go", "go-plus", "go-teams") or type(cost) not in {int, float} or cost != 0:
+        raise ValueError("OpenCode Go billing was not confirmed as subscription-only")
+    return {"billing_source": billing, "balance_cost": cost}
+
+
+def parse_stream(response, model, on_active, *, deadline=None, on_terminal=None, on_receipt=None):
     deadline = time.monotonic() + DEFAULT_TASK_TIMEOUT if deadline is None else deadline
     response_id, usage, finish = None, None, None
+    finish_identity = usage_identity = None
     active = False
     text = []
     for data in stream_events(response,deadline):
@@ -115,11 +135,29 @@ def parse_stream(response, model, on_active, *, deadline=None, on_terminal=None)
                 text.append(part)
             if choice.get("finish_reason"):
                 finish=choice["finish_reason"]
+                finish_identity = (frame.get("id"), frame.get("model"))
                 if on_terminal:
                     on_terminal()
             if not active and response_id and (part or delta.get("reasoning_content") or delta.get("reasoning")):
                 on_active(response_id)
                 active=True
+        if on_receipt and (frame.get("usage") is not None or choices):
+            if choices:
+                usage_identity = None
+                if not choices[0].get("finish_reason"):
+                    finish_identity = None
+            if frame.get("usage") is not None and finish_identity is not None:
+                usage_identity = (frame.get("id"), frame.get("model"))
+            receipt = None
+            identity = (response_id, model)
+            if active and finish in TERMINAL_REASONS and finish_identity == usage_identity == identity:
+                try:
+                    billing = subscription_billing(usage)
+                except (KeyError, TypeError, ValueError):
+                    pass
+                else:
+                    receipt = {"response_id": response_id, "finish_reason": finish, **billing}
+            on_receipt(receipt)
     raise ValueError("OpenCode Go stream ended without terminal result and usage")
 
 
@@ -186,7 +224,7 @@ class GoStage:
             choices = value.get("choices")
             if isinstance(choices, list) and len(choices) == 1 and isinstance(choices[0], dict):
                 reason = choices[0].get("finish_reason")
-                if reason in ("stop", "length", "content_filter", "tool_calls", "function_call"):
+                if reason in TERMINAL_REASONS:
                     return {"outcome": "terminal_completion", "finish_reason": reason}
         return {"outcome": "no_terminal_evidence"}
 
@@ -217,6 +255,7 @@ class GoStage:
         response_id=None
         result=None
         limit_error = None
+        terminal_receipt = None
         timed_out = Event()
         watcher = None
 
@@ -225,6 +264,10 @@ class GoStage:
             on_active(identity)
             response_id=identity
             active.set()
+
+        def remember_receipt(receipt):
+            nonlocal terminal_receipt
+            terminal_receipt = receipt
 
         def watch(sock):
             while not done.wait(.15):
@@ -252,13 +295,22 @@ class GoStage:
                      "Accept-Encoding":"identity","Content-Type":"application/json",
                      "X-OpenCode-Session":session,"User-Agent":"RoleShuttle/1.0"}
             deadline=time.monotonic()+self.task_timeout
-            connection.request("POST",target.path,body=json.dumps(body,ensure_ascii=False).encode("utf-8"),
-                               headers=headers)
+            try:
+                connection.connect()
+            except TimeoutError:
+                raise GoRequestNotSubmitted("connect_timeout") from None
+            except (OSError, HTTPException):
+                raise GoRequestNotSubmitted("connect_error") from None
+            if time.monotonic() >= deadline:
+                raise GoRequestNotSubmitted("connect_timeout")
             sock=connection.sock
             if sock is None:
-                raise ValueError("OpenCode Go connection was unavailable")
+                raise GoRequestNotSubmitted("connect_error")
+            connection.auto_open = 0
             watcher=Thread(target=watch,args=(sock,),daemon=True)
             watcher.start()
+            connection.request("POST",target.path,body=json.dumps(body,ensure_ascii=False).encode("utf-8"),
+                               headers=headers)
             with connection.getresponse() as response:
                 log_id = response.getheader("x-opencode-log-id", "")
                 if on_request and re.fullmatch(
@@ -268,7 +320,8 @@ class GoStage:
                 if response.status!=200 or response.getheader("Content-Type","").split(";",1)[0]!="text/event-stream":
                     raise ValueError("OpenCode Go did not return a successful event stream")
                 try:
-                    result=parse_stream(response,model,publish,deadline=deadline,on_terminal=terminal.set)
+                    result=parse_stream(response,model,publish,deadline=deadline,on_terminal=terminal.set,
+                                        on_receipt=remember_receipt)
                 except GoStreamLimitError as error:
                     limit_error = error
                 except TimeoutError:
@@ -291,9 +344,9 @@ class GoStage:
         if disconnected.is_set():
             raise GoClientDisconnected(response_id)
         if limit_error is not None:
-            raise limit_error
+            raise GoStreamLimitError(limit_error.reason, terminal_receipt) from limit_error
         if timed_out.is_set():
-            raise GoStreamLimitError("timeout")
+            raise GoStreamLimitError("timeout", terminal_receipt)
         raise ValueError("OpenCode Go stream ended without a verified result")
 
 
@@ -312,10 +365,7 @@ class GoStage:
             value = self.stream_request(body, task_id, model, on_active, cancel_requested, on_request=on_request)
         try:
             usage = value["usage"]
-            billing = usage["opencode"]["billing_source"]
-            cost = usage["cost"]
-            if billing not in {"go", "go-plus", "go-teams"} or type(cost) not in {int, float} or cost != 0:
-                raise ValueError("OpenCode Go billing was not confirmed as subscription-only")
+            evidence = subscription_billing(usage)
             choice, = value["choices"]
             if choice.get("finish_reason") == "length":
                 raise ValueError("OpenCode Go reached its response token limit")
@@ -328,7 +378,6 @@ class GoStage:
         status = "returned"
         if text.startswith("QUESTION:"):
             status, text = "needs_input", text.removeprefix("QUESTION:").strip()
-        evidence = {"billing_source": billing, "balance_cost": cost}
         for name in ("prompt_tokens", "completion_tokens"):
             if type(usage.get(name)) is int and usage[name] >= 0:
                 evidence[name] = usage[name]

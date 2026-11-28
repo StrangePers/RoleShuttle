@@ -10,7 +10,9 @@ from uuid import uuid4
 from . import advanced_settings
 from .codex_cancel import interruption_confirmed
 from .codex_stage import codex_stage
-from .go_stage import DEFAULT_TASK_TIMEOUT, GoClientDisconnected, GoStreamLimitError, configured, configured_stage
+from .go_stage import (
+    DEFAULT_TASK_TIMEOUT, GoClientDisconnected, GoRequestNotSubmitted, GoStreamLimitError, configured, configured_stage,
+)
 from .local import MAX_INPUT
 from .local_acceptance import approved_result
 from .local_execution import _review, validate_patch
@@ -80,7 +82,8 @@ def codex_route(snapshot, contract):
     return decision
 
 
-def request_patch(task_id, prompt, snapshot, *, question_id=None, answer=None, correction=None, choice=None):
+def request_patch(task_id, prompt, snapshot, *, question_id=None, answer=None, correction=None,
+                  choice=None, retry_operation_id=None):
     show_task(task_id)
     if not isinstance(prompt, str) or not prompt.strip() or len(prompt.encode("utf-8")) > MAX_INPUT - 4096:
         raise ValueError("Supply bounded task instructions and approved excerpts")
@@ -91,11 +94,22 @@ def request_patch(task_id, prompt, snapshot, *, question_id=None, answer=None, c
         existing = task.get("model_operation")
         history = task.get("model_history", [])
         operations = [*history, existing] if existing else history
+        superseded = {row.get("retried_operation_id") for row in operations}
+        current_operations = [row for row in operations if row["id"] not in superseded]
         wanted_phase = "worktree_ready"
         base_fingerprint, previous_attempt = None, None
-        if correction is not None:
+        if retry_operation_id is not None:
+            failed = validate_go_retry(task, retry_operation_id)
+            wanted_phase = "model_unsettled"
+            base_fingerprint = failed.get("base_fingerprint")
+            previous_attempt = failed.get("corrects_attempt")
+            if "correction_comment" in failed:
+                correction = (base_fingerprint, failed["correction_comment"])
+            if "answer_to" in failed:
+                question_id, answer = failed["answer_to"], failed["answer"]
+        elif correction is not None:
             fingerprint, comment = correction
-            replay = next((row for row in operations if "correction_comment" in row
+            replay = next((row for row in current_operations if "correction_comment" in row
                            and row["base_fingerprint"] == fingerprint), None)
             if replay:
                 if (replay["prompt_sha256"] == digest and replay["correction_comment"] == comment
@@ -108,7 +122,7 @@ def request_patch(task_id, prompt, snapshot, *, question_id=None, answer=None, c
             _, previous_attempt = approved_result(home, task, fingerprint)
             base_fingerprint, wanted_phase = fingerprint, "patch_applied"
         elif question_id is not None:
-            replay = next((row for row in operations if row.get("answer_to") == question_id), None)
+            replay = next((row for row in current_operations if row.get("answer_to") == question_id), None)
             if replay:
                 if (replay["prompt_sha256"] == digest and replay["answer"] == answer
                         and replay["state"] in {"returned", "needs_input"}):
@@ -131,14 +145,15 @@ def request_patch(task_id, prompt, snapshot, *, question_id=None, answer=None, c
             raise ValueError("Model proposal requires a ready writable task and Extra Usage off")
         sent_prompt = f"{INSTRUCTIONS}\nApproved paths: {contract['allowed_paths']}\n\nOriginal task:\n{prompt}"
         if existing:
-            context = earlier_context(operations)
+            context = earlier_context([row for row in current_operations if row["id"] != retry_operation_id])
             if base_fingerprint:
                 sent_prompt += "\nThe worktree reflects all prior patches. Apply the latest correction and return an incremental diff against that state."
             if correction is not None:
                 context.append({"correction_comment": correction[1]})
-            else:
+            elif question_id is not None:
                 context.append({"answer": answer})
-            sent_prompt += "\n\nEarlier model results and operator decisions (JSON):\n" + json.dumps(context, ensure_ascii=False)
+            if context:
+                sent_prompt += "\n\nEarlier model results and operator decisions (JSON):\n" + json.dumps(context, ensure_ascii=False)
         if len(sent_prompt.encode("utf-8")) > MAX_INPUT:
             raise ValueError("Approved prompt and clarifications exceed the stage limit")
         panel_input=task.get("panel_input", {})
@@ -206,6 +221,8 @@ def request_patch(task_id, prompt, snapshot, *, question_id=None, answer=None, c
             operation["correction_comment"] = correction[1]
         if question_id is not None:
             operation.update(answer_to=question_id, answer=answer)
+        if retry_operation_id is not None:
+            operation["retried_operation_id"] = retry_operation_id
         with database(write=True) as db:
             current = load_task(db, task_id)
             project = load_project(db, contract["project_id"])
@@ -216,7 +233,7 @@ def request_patch(task_id, prompt, snapshot, *, question_id=None, answer=None, c
                          or project_route_reasons(project,candidate,{"required_tools":["read","edit"]},time.time())):
                 raise ValueError("Local capability evidence changed before the model request")
             changes = {}
-            if correction is not None:
+            if correction is not None and retry_operation_id is None:
                 previous = {**current["attempts"][-1], "check_receipt": current.get("check_receipt")}
                 changes = {"attempts": [*current["attempts"][:-1], previous], "check_receipt": None}
             task = update_task(db, current, phase="requesting_model", status="running", active=True,
@@ -256,9 +273,15 @@ def request_patch(task_id, prompt, snapshot, *, question_id=None, answer=None, c
             return finish_request(task,{**operation,"interruption":{
                 "response_id":error.response_id,"local_connection_closed":True,
                 "provider_acknowledged":False}}, "unsettled","needs_review","model_unsettled")
+        except GoRequestNotSubmitted as error:
+            finish_request(task, {**operation, "reconciliation": {
+                "outcome": "not_submitted", "reason": error.not_submitted_reason, "checked_at": stamp(),
+            }}, "unsettled", "needs_review", "model_unsettled")
+            raise ValueError(f"Model proposal stopped. No automatic retry. {error}") from error
         except GoStreamLimitError as error:
             finish_request(task, {**operation, "stream_failure": {"reason": error.reason, "message": str(error)}},
-                           "unsettled", "needs_review", "model_unsettled")
+                           "unsettled", "needs_review", "model_unsettled",
+                           go_terminal_receipt=error.terminal_receipt)
             raise ValueError(f"Model proposal stopped. No automatic retry. {error}") from error
         except (KeyError, TypeError, ValueError, OSError, RuntimeError) as error:
             finish_request(task, operation, "unsettled", "needs_review", "model_unsettled")
@@ -338,29 +361,42 @@ def cancel_model(task_id, operation_id):
         return update_task(db, task, model_operation={**operation, "cancel_requested_at": stamp()})
 
 
-def _cancelled_go_operation(task, operation_id):
+def _unsettled_go_operation(task, operation_id):
     operation = task.get("model_operation") or {}
     closed = operation.get("interruption") or {}
     response_id = (operation.get("go_stream") or {}).get("response_id")
+    local_cancel = (operation.get("cancel_requested_at")
+                    and closed.get("response_id") == response_id
+                    and closed.get("local_connection_closed") is True
+                    and closed.get("provider_acknowledged") is False)
+    limit_failure = (operation.get("stream_failure") or {}).get("reason") in {"size_limit", "timeout"}
+    if operation.get("reconciliation", {}).get("outcome") == "not_submitted":
+        eligible = not operation.get("go_stream") and not operation.get("go_request")
+    else:
+        eligible = response_id and (local_cancel or limit_failure)
     if (task["phase"] != "model_unsettled" or task["status"] != "needs_review"
             or task["active"] or not operation_id or operation.get("id") != operation_id
             or operation.get("provider") != "opencode_go" or operation.get("state") != "unsettled"
-            or not operation.get("cancel_requested_at") or not response_id
-            or closed.get("response_id") != response_id
-            or closed.get("local_connection_closed") is not True
-            or closed.get("provider_acknowledged") is not False
+            or not eligible
             or task["contract"].get("allow_extra_usage") is not False):
-        raise ValueError("No matching cancelled OpenCode Go request awaiting review")
+        raise ValueError("No matching OpenCode Go request awaiting review")
+    return operation
+
+
+def validate_go_retry(task, operation_id):
+    operation = _unsettled_go_operation(task, operation_id)
+    if operation.get("reconciliation", {}).get("outcome") not in {"terminal_completion", "not_submitted"}:
+        raise ValueError("Confirm the provider finished before retrying this request")
     return operation
 
 
 def reconcile_go(task_id, operation_id):
     task = show_task(task_id)
-    operation = _cancelled_go_operation(task, operation_id)
-    response_id = operation["go_stream"]["response_id"]
+    operation = _unsettled_go_operation(task, operation_id)
     previous = operation.get("reconciliation") or {}
-    if previous.get("outcome") == "terminal_completion":
+    if previous.get("outcome") in {"terminal_completion", "not_submitted"}:
         return task
+    response_id = operation["go_stream"]["response_id"]
 
     if configured():
         evidence = configured_stage().lookup_completion(response_id, operation["model"])
@@ -381,18 +417,25 @@ def close_go(task_id, operation_id, comment):
         raise ValueError("Enter a closure comment of 1 to 4096 characters")
     with database(write=True) as db:
         task = load_task(db, task_id)
-        _cancelled_go_operation(task, operation_id)
+        _unsettled_go_operation(task, operation_id)
         return update_task(db, task, status="closed_manually", phase="model_closed", go_closure={
             "operation_id": operation_id, "comment": comment.strip(), "closed_at": stamp(),
         })
 
 
-def finish_request(task, operation, state, status, phase):
+def finish_request(task, operation, state, status, phase, *, go_terminal_receipt=None):
     with database(write=True) as db:
         current = load_task(db, task["task_id"])
         live = current.get("model_operation", {})
         if current["phase"] != "requesting_model" or live.get("id") != operation["id"]:
             raise ValueError("Task changed while model request was running")
+        if (go_terminal_receipt and live.get("provider") == "opencode_go"
+                and go_terminal_receipt["response_id"] == live.get("go_stream", {}).get("response_id")
+                and current["contract"].get("allow_extra_usage") is False):
+            operation = {**operation, "reconciliation": {
+                **go_terminal_receipt, "outcome": "terminal_completion", "source": "original_stream",
+                "checked_at": stamp(),
+            }}
         if state == "unsettled" and operation.get("interruption"):
             proof=operation["interruption"]
             if (live.get("provider")!="opencode_go" or "cancel_requested_at" not in live

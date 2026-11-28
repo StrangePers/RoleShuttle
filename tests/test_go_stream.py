@@ -1,6 +1,7 @@
 import io
 import json
 import unittest
+from http.client import HTTPException
 
 from unittest.mock import Mock, patch
 from roleshuttle.go_stage import DEFAULT_TASK_TIMEOUT, MAX_RESPONSE, GoStage, GoStreamLimitError, parse_stream
@@ -51,7 +52,7 @@ class GoStreamTests(unittest.TestCase):
             connect.assert_called_once_with("opencode.ai", timeout=150)
 
             connection.getresponse.return_value = Response()
-            with patch("roleshuttle.go_stage.time.monotonic", side_effect=[0, 150]):
+            with patch("roleshuttle.go_stage.time.monotonic", side_effect=[0, 0, 150]):
                 with self.assertRaisesRegex(GoStreamLimitError, "timed out") as deadline:
                     stage.stream_request({}, "s", "fixture", lambda _: None, lambda: False)
             self.assertEqual(deadline.exception.reason, "timeout")
@@ -65,6 +66,72 @@ class GoStreamTests(unittest.TestCase):
         data=event(id="go-123",model="fixture",choices=[{"delta":{"content":"partial"}}])
         with self.assertRaisesRegex(ValueError,"terminal"):
             parse_stream(io.BytesIO(data),"fixture",lambda _:None)
+
+    def test_only_failure_before_post_is_reported_as_not_submitted(self):
+        stage = GoStage("fixture-key")
+        for step, error, reason in (
+            ("connect", TimeoutError(), "connect_timeout"),
+            ("connect", ConnectionRefusedError(), "connect_error"),
+            ("request", TimeoutError(), None),
+            ("request", ConnectionResetError(), None),
+        ):
+            with self.subTest(step=step, error=type(error).__name__):
+                connection = Mock()
+                getattr(connection, step).side_effect = error
+                connection.getresponse.side_effect = HTTPException
+                with patch("roleshuttle.go_stage.HTTPSConnection", return_value=connection):
+                    with self.assertRaises(ValueError) as raised:
+                        stage.stream_request({}, "s", "fixture", lambda _: None, lambda: False)
+                connection.connect.assert_called_once()
+                if reason:
+                    connection.request.assert_not_called()
+                    self.assertEqual(raised.exception.not_submitted_reason, reason)
+                else:
+                    connection.request.assert_called_once()
+                    self.assertFalse(hasattr(raised.exception, "not_submitted_reason"))
+                connection.close.assert_called_once()
+
+    def test_stream_limit_preserves_matching_terminal_subscription_receipt(self):
+        class Response(io.BytesIO):
+            status = 200
+
+            def getheader(self, name, default=None):
+                return "text/event-stream" if name == "Content-Type" else default
+
+        class TimedOutResponse(Response):
+            def readline(self, *args):
+                line = super().readline(*args)
+                if not line:
+                    raise TimeoutError
+                return line
+
+        identity = {"id": "go-fixture", "model": "fixture"}
+        prefix = (event(**identity, choices=[{"delta": {"content": "patch"}}])
+                  + event(**identity, choices=[{"finish_reason": "stop"}]))
+        go_usage = {"cost": 0, "opencode": {"billing_source": "go"}}
+        receipt = {"response_id": "go-fixture", "finish_reason": "stop",
+                   "billing_source": "go", "balance_cost": 0}
+        for usage_frame, expected in (
+            (event(**identity, choices=[], usage=go_usage), receipt),
+            (b"", None),
+            (event(choices=[], usage=go_usage), None),
+            (event(**identity, choices=[], usage={**go_usage, "cost": 1}), None),
+        ):
+            with self.subTest(usage_frame=usage_frame):
+                connection = Mock()
+                connection.getresponse.return_value = Response(prefix + usage_frame + b"x" * MAX_RESPONSE)
+                with patch("roleshuttle.go_stage.HTTPSConnection", return_value=connection):
+                    with self.assertRaises(GoStreamLimitError) as raised:
+                        GoStage("fixture-key").stream_request({}, "s", "fixture", lambda _: None, lambda: False)
+                self.assertEqual(raised.exception.reason, "size_limit")
+                self.assertEqual(raised.exception.terminal_receipt, expected)
+        connection = Mock()
+        connection.getresponse.return_value = TimedOutResponse(prefix + event(**identity, choices=[], usage=go_usage))
+        with patch("roleshuttle.go_stage.HTTPSConnection", return_value=connection):
+            with self.assertRaises(GoStreamLimitError) as raised:
+                GoStage("fixture-key").stream_request({}, "s", "fixture", lambda _: None, lambda: False)
+        self.assertEqual(raised.exception.reason, "timeout")
+        self.assertEqual(raised.exception.terminal_receipt, receipt)
 
     def test_model_mismatch_stops_before_active_confirmation(self):
         signal=[]
@@ -98,6 +165,8 @@ class GoStreamTests(unittest.TestCase):
                 return line
         class Connection:
             sock=Socket()
+            def connect(self):
+                pass
             def request(self,*args,**kwargs):
                 pass
             def getresponse(self):

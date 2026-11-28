@@ -821,7 +821,12 @@ function displayLocalTask(task) {
     const reconciliation = operation?.reconciliation;
     if (reconciliation) {
         const messages = {
-            terminal_completion: "Provider reported a terminal completion (" + reconciliation.finish_reason + ").",
+            terminal_completion: reconciliation.source === "original_stream"
+                ? "Original stream confirmed completion (" + reconciliation.finish_reason + ") with subscription usage."
+                : "Provider reported a terminal completion (" + reconciliation.finish_reason + ").",
+            not_submitted: reconciliation.reason === "connect_timeout"
+                ? "Go connection timed out before sending the model request."
+                : "Go connection failed before sending the model request.",
             http_error: "Provider lookup returned HTTP " + reconciliation.http_status + ".",
             no_terminal_evidence: "Provider lookup returned no matching terminal result.",
             unavailable: "Provider lookup was unavailable.",
@@ -854,16 +859,24 @@ function refreshLocalControls() {
     checkSetupForm.querySelector("fieldset").disabled = localBusy;
     const {phase, status, contract, panel_input, model_operation} = localTask;
     const review = phase === "patch_applied";
+    const outcome = model_operation?.reconciliation?.outcome;
+    const notSubmitted = outcome === "not_submitted" &&
+        !model_operation.go_stream && !model_operation.go_request;
+    const lookupEligible = model_operation?.go_stream?.response_id &&
+        (["size_limit", "timeout"].includes(model_operation.stream_failure?.reason) ||
+         (model_operation.interruption?.local_connection_closed &&
+          model_operation.interruption.provider_acknowledged === false));
     const awaitingGoReview = phase === "model_unsettled" && status === "needs_review" &&
-        model_operation?.provider === "opencode_go" && model_operation.interruption?.local_connection_closed &&
-        model_operation.interruption.provider_acknowledged === false;
+        model_operation?.provider === "opencode_go" && (outcome === "not_submitted" ? notSubmitted : lookupEligible);
+    const retryReady = notSubmitted || outcome === "terminal_completion";
     localField("go-close-label").hidden = !awaitingGoReview;
     const visible = {
         launch: panel_input && (phase === "prepared" || phase === "worktree_ready" && !model_operation),
         status: true,
         cancel: phase === "requesting_model" &&
             (model_operation?.native_turn || model_operation?.go_stream) && !model_operation.cancel_requested_at,
-        "reconcile-go": awaitingGoReview && model_operation.reconciliation?.outcome !== "terminal_completion",
+        "reconcile-go": awaitingGoReview && !retryReady,
+        "retry-go": awaitingGoReview && panel_input && retryReady,
         "close-go": awaitingGoReview,
         answer: phase === "waiting_model_input" && panel_input,
         apply: ["worktree_ready", "model_revision_ready"].includes(phase) && model_operation?.state === "returned",
