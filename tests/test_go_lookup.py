@@ -1,7 +1,8 @@
+from http.client import IncompleteRead
 import io
 import json
 import unittest
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock
 from urllib.error import HTTPError
 
 from roleshuttle.go_stage import COMPLETIONS, STATUS, GoStage
@@ -11,6 +12,14 @@ class GoLookupTests(unittest.TestCase):
     def setUp(self):
         self.stage = GoStage("fixture-key")
         self.stage.opener = Mock()
+
+    def test_request_normalizes_incomplete_read(self):
+        response = MagicMock()
+        response.__enter__.return_value.read.side_effect = IncompleteRead(b'{', 1)
+        self.stage.opener.open.return_value = response
+        with self.assertRaisesRegex(ValueError, "^OpenCode Go returned no verifiable response$"):
+            self.stage.request(STATUS)
+        self.stage.opener.open.assert_called_once()
 
     def test_refuses_lookup_when_extra_usage_is_on(self):
         self.stage.opener.open.return_value = io.BytesIO(b'{"useBalance":true}')

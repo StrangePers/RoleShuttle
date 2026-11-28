@@ -189,7 +189,7 @@ class GoStage:
                 value = json.loads(raw)
                 if isinstance(value, dict):
                     return value
-        except (URLError, OSError, UnicodeError, ValueError):
+        except (HTTPException, URLError, OSError, UnicodeError, ValueError):
             pass
         raise ValueError("OpenCode Go returned no verifiable response")
 
