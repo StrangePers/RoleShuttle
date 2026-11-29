@@ -51,6 +51,21 @@
         <legend>New task</legend>
         <div class="controls">
           <label>Project <select id="local-project" required></select></label>
+          <label>Launch mode <select id="local-launch-mode">
+            <option value="configured">Configured routing</option>
+            <option value="recommended">Recommended</option>
+            <option value="free">Free only · Mac / OpenRouter</option>
+          </select></label>
+          <details>
+            <summary>OpenCode Free catalogue</summary>
+            <p>Refresh checks the guest catalogue without calling a model. A successful test enables that model for new Free only tasks.</p>
+            <button type="button" id="local-free-refresh">Refresh free models</button>
+            <label>Guest model <select id="local-free-model" disabled></select></label>
+            <button type="button" id="local-free-probe" disabled>Send a test request</button>
+            <p id="local-free-status" role="status"></p>
+          </details>
+          <button type="button" id="local-preset-quota">Refresh subscription quotas</button>
+          <output id="local-preset-quota-status"></output>
           <label>Routing category <select id="local-category"></select></label>
           <label>Task title <input id="local-task-title" maxlength="160" required></label>
         </div>
@@ -217,6 +232,23 @@
     </div>
   </form>
   <p id="status" role="status" aria-live="polite"></p>
+  <details id="role-stages">
+    <summary>Run a text role stage</summary>
+    <p>Uses only the material you paste. The result is a separate stage receipt.</p>
+    <form id="role-stage-form">
+      <label>Project <select id="role-stage-project" required></select></label>
+      <label>Role <select id="role-stage-role" required>
+        <option>assistant</option><option>coordinator</option><option>implementer</option>
+        <option>specialist</option><option>architect</option><option>reviewer</option>
+      </select></label>
+      <label id="role-stage-author-label" hidden>Author model <input id="role-stage-author"></label>
+      <label>Instructions and approved material <textarea id="role-stage-prompt" rows="5" required></textarea></label>
+      <label><input id="role-stage-approved" type="checkbox" required> Approve sending this material to the chosen project's providers</label>
+      <button id="role-stage-run" type="submit">Run stage</button>
+    </form>
+    <p id="role-stage-status" role="status"></p>
+    <pre id="role-stage-result"></pre>
+  </details>
   <details id="advanced-settings">
     <summary>Advanced settings</summary>
     <p>Tasks use the saved route order and check reserves before sending a model request. Go admission and connection timeouts apply to new Go requests.</p>
@@ -224,7 +256,7 @@
       <legend>Routing</legend>
       <label>Route order by category <textarea id="advanced-routes" rows="6" spellcheck="false"></textarea></label>
       <label>Route catalog <textarea id="advanced-route-catalog" rows="6" spellcheck="false"></textarea></label>
-      <label>Ordered fallback models <textarea id="advanced-fallbacks" rows="5" spellcheck="false"></textarea></label>
+      <label>Ordered fallback overrides <small>Matching preset models inherit the preset defaults. An empty list disables fallback for that role or category.</small> <textarea id="advanced-fallbacks" rows="5" spellcheck="false"></textarea></label>
       <label>Health timeout (seconds) <input id="advanced-health" type="number" min="1" max="86400"></label>
       <label>Default task timeout (seconds) <input id="advanced-task-default" type="number" min="1" max="86400"></label>
       <label>Maximum task timeout (seconds) <input id="advanced-task-max" type="number" min="1" max="86400"></label>

@@ -14,14 +14,15 @@ from .local_model import answer_question, cancel_model, close_go, codex_route, p
 from .local_tasks import database, load_project, prepare_task, show_task
 from .local_worktrees import create_worktree
 from .mesh_stage import MeshStage
+from . import free_stage, free_catalog_panel, role_panel
 from .model_settings import preset_assignments, read_settings
 from .profile import profile_home
-from .recommended import project_route_reasons
+from .recommended import pool_pressure, project_route_reasons
 from .project_import import target_projects
 from .r28_archive import archive_card, list_archive
 
 ACTIONS = {"check-setup-status", "configure-checks", "prepare", "prepare-baseline", "launch", "status", "apply", "diff", "check", "check-baseline",
-           "check-log", "accept", "revise", "answer", "cancel", "reconcile-go", "retry-go", "close-go", "archive-list", "archive-card"}
+           "check-log", "accept", "revise", "answer", "cancel", "reconcile-go", "retry-go", "close-go", "archive-list", "archive-card", "preset-status", "free-catalog", "free-probe", "role-stage"}
 
 
 def model_route(models=None):
@@ -52,6 +53,9 @@ def listing():
         for row in target_projects(db).values():
             projects.append({"id": row["id"], "name": row.get("name", row["id"]),
                              "paths": row["allowed_paths"], "has_checks": bool(row.get("checks")),
+                             "free_allowed": row["external_code_allowed"] or any(
+                                 item["provider"] == "mac-omlx" and launch_routing.eligible(item,row)
+                                 for plan in plans.values() for item in plan),
                              "codex_allowed": model_allowed(row, "codex"),
                              "model_allowed": any(launch_routing.eligible(item,row) for item in plans["medium"]),
                              "allowed_categories": [key for key,plan in plans.items()
@@ -67,7 +71,10 @@ async def live_snapshot(selected):
     model, effort = selected["model_id"], selected["effort"]
     try:
         async with native_client() as (client, _, unused), asyncio.timeout(30):
-            limits = await subscription_limits(client)
+            try:
+                limits = await subscription_limits(client)
+            except (ValueError, OSError, TimeoutError):
+                raise launch_routing.SubscriptionUnavailable("Codex quota or admission unavailable") from None
             routes = await client.request("model/list", {"limit": 100})
             match = next((row for row in routes["data"] if row.get("model") == model), None)
             if not match or effort not in {value.get("reasoningEffort") for value in match.get("supportedReasoningEfforts", [])}:
@@ -78,6 +85,12 @@ async def live_snapshot(selected):
     usage = [bucket[key]["usedPercent"] for key in ("primary", "secondary") if bucket.get(key)]
     if bucket.get("individualLimit"):
         usage.append(100 - bucket["individualLimit"]["remainingPercent"])
+    windows = [
+        {"used_percent": window["usedPercent"], "resets_at": window["resetsAt"],
+         "window_minutes": window.get("windowDurationMins")}
+        for key in ("primary", "secondary")
+        if (window := bucket.get(key)) and window.get("resetsAt")
+    ]
     now = int(time.time())
     observed = datetime.fromtimestamp(now, timezone.utc).isoformat()
     route = "codex_engineer"
@@ -93,13 +106,30 @@ async def live_snapshot(selected):
         "availability": {"observed_at": observed, "routes": {route: {"available": True, "adapter_available": True,
                         "model": model, "effort": effort, "capabilities": ["read", "edit"], "context_tokens": 4096}},
                          "pools": {"codex": {"status": "known", "used_percent": max(usage), "observed_at": observed,
-                                            "extra_usage_disabled": True}}},
+                                            "extra_usage_disabled": True, "windows": windows}}},
     }
 
 
 def action(name, request):
     if not isinstance(request, dict):
         raise ValueError("Expected a task request")
+    if name in {"free-catalog", "free-probe"}:
+        return free_catalog_panel.action(name, request)
+    if name == "role-stage":
+        return role_panel.run_role(request, live_snapshot)
+    if name == "preset-status":
+        quotas = {}
+        try:
+            selected = preset_assignments()["codex"]["roles"]["implementer"]
+            snapshot = asyncio.run(live_snapshot(selected))
+            quotas["codex"] = snapshot["availability"]["pools"]["codex"]["used_percent"]
+        except (ValueError, OSError, RuntimeError):
+            quotas["codex"] = None
+        try:
+            quotas["opencode_go"] = go_stage.configured_stage().authorize()
+        except (ValueError, OSError, RuntimeError):
+            quotas["opencode_go"] = None
+        return {"used_percent": quotas}
     if name == "archive-list":
         return list_archive()
     if name == "archive-card":
@@ -115,16 +145,29 @@ def action(name, request):
         advanced=advanced_settings.read()
         category=request.get("category","medium")
         primary = models["roles"].get("implementer") if advanced["revision"] != "empty" else selected
-        candidates=launch_routing.plan(category,models,advanced["settings"],primary or selected)
+        mode = request.get("launch_mode", "configured")
+        if mode not in {"configured", "recommended", "free"}:
+            raise ValueError("Unknown launch mode")
+        candidates=launch_routing.plan(category,models,advanced["settings"],primary or selected,mode=mode)
+        if mode == "free":
+            if category not in {"bounded", "medium"}:
+                raise ValueError("Free only supports bounded and medium tasks")
+            candidates = [row for row in candidates if row["provider"] == "mac-omlx"]
         with database() as db:
             project = load_project(db, request.get("project_id"))
+        if mode == "free" and project["external_code_allowed"]:
+            try:
+                candidates.extend(free_stage.candidates())
+            except ValueError:
+                if not candidates:
+                    raise
         if not any(launch_routing.eligible(row,project) for row in candidates):
             raise ValueError("The project does not authorize any saved model route")
         contract = {key: request.get(key) for key in ("project_id", "title", "allowed_paths")}
         return prepare_task({**contract, "mode": "write", "allow_extra_usage": False},
                             request_id=request.get("request_id"),
                             panel_input={"prompt": prompt, "assignment": request["assignment"],
-                                         "advanced_revision":advanced["revision"],"category":category,
+                                         "advanced_revision":advanced["revision"],"category":category,"launch_mode":mode,
                                          "candidates":candidates})
     if name == "prepare-baseline":
         project_id = request.get("project_id")
@@ -190,7 +233,13 @@ def action(name, request):
         if project["revision"] != contract["project_revision"]:
             raise ValueError("Project policy changed. Prepare a task against the current revision.")
 
+        go_usage = {}
+
         def observe(row):
+            if row["provider"] in launch_routing.FREE:
+                stage = free_stage.FreeStage(row["model"])
+                stage.authorize()
+                return stage
             if row["provider"] == "mac-omlx":
                 if project_route_reasons(project,row,{"required_tools":["read","edit"]},time.time()):
                     raise ValueError("Local model capability evidence is not valid")
@@ -206,11 +255,38 @@ def action(name, request):
             if advanced["revision"] != "empty":
                 stage.health_timeout=advanced["settings"]["timeouts"]["local_health_seconds"]
                 stage.task_timeout=max(go_stage.DEFAULT_TASK_TIMEOUT, advanced["settings"]["timeouts"]["task_default_seconds"])
+            try:
+                go_usage[row["model"]] = stage.authorize()
+            except (ValueError, OSError, RuntimeError, TimeoutError):
+                raise launch_routing.SubscriptionUnavailable("OpenCode Go quota or admission unavailable") from None
             stage.check_model(row["model"])
-            stage.authorize()
             return stage
 
-        choice=launch_routing.choose(panel["candidates"],project,observe,existing=task.get("model_operation"))
+        def pressure(row, observation):
+            if row["provider"] == "mac-omlx":
+                return 0, -1
+            now = time.time()
+            if row["provider"] == "codex":
+                pool = observation["availability"]["pools"]["codex"]
+            else:
+                pool = {"used_percent": go_usage[row["model"]], "status": "known",
+                        "observed_at": datetime.fromtimestamp(int(now), timezone.utc).isoformat(),
+                        "windows": observation.quota_windows}
+            result = pool_pressure(pool, now, 120)
+            if not result["known"]:
+                raise launch_routing.SubscriptionUnavailable("Quota observation unavailable")
+            return result["used_percent"], result["pressure"]
+
+        mode = panel.get("launch_mode", "configured")
+        candidates = panel["candidates"]
+        if mode == "free":
+            candidates = [row for row in candidates if row["provider"] in launch_routing.FREE | {"mac-omlx"}]
+        choice=launch_routing.choose(candidates,project,observe,existing=task.get("model_operation"),
+                                     recommended=mode == "recommended",pressure=pressure)
+        if mode == "recommended" and choice[0]["provider"] == "opencode_go":
+            # Comparing pools can take longer than Go's authorization lifetime.
+            if choice[1].authorize() >= 85:
+                raise ValueError("OpenCode Go reached its quota reserve during selection")
         snapshot=choice[1] if choice[0]["provider"]=="codex" else None
     else:
         selected=panel["assignment"]

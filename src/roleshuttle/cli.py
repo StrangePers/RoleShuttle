@@ -206,13 +206,27 @@ def main(argv=None):
             with args.input as stream:
                 prompt = stream.read(MAX_INPUT + 1)
             model, effort = args.model, args.effort
+            fallbacks = []
+            if not args.use_profile and model is None and effort is None:
+                from .model_settings import read_presets
+                fallbacks = read_presets()["codex"]["fallbacks"]["roles"].get(args.role, [])
             if args.use_profile:
                 assignment = read_settings()["settings"]["roles"].get(args.role)
                 if not assignment or assignment["provider"] != "codex":
                     raise ValueError("The selected role needs a saved Codex assignment")
                 model, effort = model or assignment["model_id"], effort or assignment["effort"]
+                if args.model is None and args.effort is None:
+                    from . import advanced_settings
+                    from .model_settings import effective_fallbacks
+                    fallbacks = [{"model": row["model_id"], "effort": row["effort"]}
+                                 for row in effective_fallbacks(
+                                     "roles", args.role, assignment, advanced_settings.read()["settings"]["fallbacks"])
+                                 if row["provider"] == "codex"]
+            options = {"model": model, "effort": effort}
+            if fallbacks:
+                options["fallbacks"] = fallbacks
             report = run_stage("codex-stage",
-                               lambda: asyncio.run(codex_stage(args.role, prompt, model=model, effort=effort)),
+                               lambda: asyncio.run(codex_stage(args.role, prompt, **options)),
                                record=args.record,
                                outcome=lambda result: "waiting" if result["status"] == "needs_input" else "review")
             print(json.dumps(report, ensure_ascii=True))

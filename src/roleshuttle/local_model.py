@@ -171,12 +171,15 @@ def request_patch(task_id, prompt, snapshot, *, question_id=None, answer=None, c
         provider=selected.get("provider","codex")
         go=provider=="opencode_go"
         mesh=provider=="mac-omlx"
+        free=provider in {"opencode-free", "openrouter-free"}
+        if free and (not choice or panel_input.get("launch_mode") != "free"):
+            raise ValueError("Free worker requires the pinned Free only launch mode")
         if mesh:
             if not choice or contract["shared_mac_allowed"] is not True:
                 raise ValueError("The pinned task does not permit transfer to the shared Mac")
         elif contract["external_code_allowed"] is not True:
             raise ValueError("The pinned task does not permit external code transfer")
-        if go or mesh:
+        if go or mesh or free:
             sent_prompt += "\nFor clarification return one line starting with QUESTION:."
             if len(sent_prompt.encode("utf-8")) > MAX_INPUT:
                 raise ValueError("Approved prompt and clarifications exceed the stage limit")
@@ -245,7 +248,7 @@ def request_patch(task_id, prompt, snapshot, *, question_id=None, answer=None, c
                     cancel_requested=lambda: go_cancel_requested(task_id, operation["id"]),
                     on_request=lambda log_id: record_go_request(
                         task_id, operation["id"], log_id, advanced["settings"]["go_console_workspace"]))
-            elif mesh:
+            elif mesh or free:
                 response = stage.complete(task_id, operation["model"], sent_prompt)
             else:
                 response = asyncio.run(codex_stage(
@@ -290,6 +293,8 @@ def request_patch(task_id, prompt, snapshot, *, question_id=None, answer=None, c
         ready = "model_revision_ready" if base_fingerprint else "worktree_ready"
         return finish_request(task, {**operation, "usage": response.get("usage"),
                                      "admission": {"mac-omlx":"agent_mesh_local",
+                                                   "opencode-free":"opencode_isolated_guest",
+                                                   "openrouter-free":"openrouter_free_tier",
                                                    "opencode_go":"opencode_go_subscription_zero_credits",
                                                    "codex":"chatgpt_subscription_zero_credits"}[provider],
                                      "patch" if state == "returned" else "question": text},

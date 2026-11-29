@@ -160,7 +160,9 @@ def preview_routing(snapshot):
     lane=task_lane(snapshot["task"])
     fallback=settings["fallbacks"]
     primary=roles["lanes"].get(lane) or roles["roles"].get(role)
-    candidates=([primary] if primary else []) + fallback["lanes"].get(lane,[]) + fallback["roles"].get(role,[])
+    candidates = (([primary] if primary else [])
+                  + model_settings.effective_fallbacks("lanes", lane, primary, fallback)
+                  + model_settings.effective_fallbacks("roles", role, primary, fallback))
     distinct=[]
     for candidate in candidates:
         if candidate not in distinct:
