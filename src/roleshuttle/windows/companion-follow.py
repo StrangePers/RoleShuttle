@@ -20,7 +20,9 @@ Thread(target=lambda:(os.read(sys.stdin.fileno(), 1),stop.set()),daemon=True).st
 while not stop.is_set():
     now=datetime.now(timezone.utc)
     stamp=now.isoformat()
-    rows=list(stage_items(now))
+    # Standalone stages return synchronously to their caller. Their receipts
+    # remain readable by ID after exit, including needs_input and failures.
+    rows = [row for row in stage_items(now) if row["state"] == "running"]
     # Terminal records keep their transition time. A live publisher heartbeat
     # must not make yesterday's failure active again.
     database = Path(config["profile"]) / "local-tasks.sqlite3"
@@ -30,20 +32,31 @@ while not stop.is_set():
         for index, (encoded,) in enumerate(recent):
             record=json.loads(encoded)
             status=record["status"]
-            if index >= 4 and status not in {"running","waiting"}:
+            owner_wait = record.get("owner_decision_pending") is True
+            if index >= 4 and not owner_wait and status not in {"running","waiting"}:
                 continue
+            if record.get("active") is False and not owner_wait:
+                if record.get("phase") == "model_unsettled" or record.get("requires_reconciliation") is True:
+                    continue
+                if status == "review" and record.get("phase") == "patch_applied":
+                    status = "completed"
             terminal=status in {"accepted","completed","cancelled","closed_manually","failed","rejected"}
             updated=record.get("updated_at") if terminal else stamp
             if terminal and not updated:
                 continue
-            if status in {"failed","rejected"} and (now-datetime.fromisoformat(updated)).total_seconds()>1200:
+            if terminal and not owner_wait and (now-datetime.fromisoformat(updated)).total_seconds()>1200:
                 continue
-            if status in {"accepted","completed","cancelled","closed_manually"}:
+            if owner_wait:
+                state="waiting"
+            elif status in {"accepted","completed","cancelled","closed_manually"}:
                 state="review"
             elif status=="waiting":
                 state="waiting"
             else:
                 state=task_state(record)
+                if state == "waiting":
+                    # Generic review/blocked/planned states do not identify an owner request.
+                    continue
             rows.append({"id":record["task_id"],"source":"roleshuttle","title":record["contract"]["title"],
                          "state":"review" if state=="idle" else state,"updatedAt":updated})
     for record in list_archive()["items"][:3]:
