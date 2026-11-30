@@ -134,8 +134,16 @@ async def subscription_limits(client):
     return limits
 
 
-async def stage(client, role, prompt, directory, assignment, *, cancellation=None, evidence=None):
+async def stage(client, role, prompt, directory, assignment, *, cancellation=None, evidence=None, fallbacks=()):
     await subscription_limits(client)
+    if fallbacks:
+        catalog = await client.request("model/list", {"limit": 100})
+        supported = {row["model"]: {item["reasoningEffort"] for item in row.get("supportedReasoningEfforts", [])}
+                     for row in catalog["data"]}
+        assignment = next((row for row in (assignment, *fallbacks)
+                           if row["effort"] in supported.get(row["model"], set())), None)
+        if assignment is None:
+            raise ValueError("No model and effort from the Codex role fallback list is available")
     model, effort = assignment["model"], assignment["effort"]
     # Disable configured MCP servers for this worker only. Keep native authentication and policy.
     config = (await client.request("config/read", {"cwd": directory})).get("config")
@@ -237,7 +245,7 @@ async def collect_turn(client, role, model, effort, thread, turn, cancellation, 
             await asyncio.gather(reader, return_exceptions=True)
 
 
-async def codex_stage(role, prompt, *, model=None, effort=None, cancellation=None):
+async def codex_stage(role, prompt, *, model=None, effort=None, cancellation=None, fallbacks=()):
     if not prompt.strip() or len(prompt.encode("utf-8")) > MAX_INPUT:
         raise ValueError("Supply a non-empty stage within 64 KiB")
     presets = json.loads(files("roleshuttle").joinpath("presets.json").read_text(encoding="utf-8"))
@@ -251,7 +259,7 @@ async def codex_stage(role, prompt, *, model=None, effort=None, cancellation=Non
     try:
         async with native_client(cancellation) as (client, directory, evidence), asyncio.timeout(180):
             return await stage(client, role, prompt, directory, assignment,
-                               cancellation=cancellation, evidence=evidence)
+                               cancellation=cancellation, evidence=evidence, fallbacks=fallbacks)
     except TimeoutError:
         raise ValueError("Codex stage timed out; no retry was requested") from None
     except (KeyError, TypeError, AttributeError, json.JSONDecodeError):

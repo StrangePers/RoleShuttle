@@ -25,6 +25,60 @@
         "model": "gpt-6.2-astra",
         "effort": "medium"
       }
+    },
+    "fallbacks": {
+      "roles": {
+        "assistant": [
+          {
+            "model": "gpt-6.2-sol",
+            "effort": "low"
+          }
+        ],
+        "coordinator": [
+          {
+            "model": "gpt-6.1-sol",
+            "effort": "low"
+          }
+        ],
+        "implementer": [
+          {
+            "model": "gpt-6.1-sol",
+            "effort": "medium"
+          }
+        ],
+        "specialist": [
+          {
+            "model": "gpt-6.2-astra",
+            "effort": "medium"
+          }
+        ],
+        "architect": [
+          {
+            "model": "gpt-6-astra",
+            "effort": "medium"
+          }
+        ],
+        "reviewer": [
+          {
+            "model": "gpt-6-astra",
+            "effort": "medium"
+          }
+        ]
+      },
+      "lanes": {
+        "architecture": [
+          {
+            "model": "gpt-6-astra",
+            "effort": "medium"
+          }
+        ],
+        "critical": [
+          {
+            "model": "gpt-6-astra",
+            "effort": "medium"
+          }
+        ]
+      }
     }
   },
   "opencode-go": {
@@ -36,13 +90,13 @@
         "model": "deepseek-v4.1-flash"
       },
       "implementer": {
-        "model": "kimi-k2.7-code"
+        "model": "glm-5.3-flash"
       },
       "specialist": {
-        "model": "deepseek-v4.1-flash"
+        "model": "deepseek-v4-pro"
       },
       "architect": {
-        "model": "gemini-4-argon"
+        "model": "kimi-k3.1-pro"
       },
       "reviewer": {
         "model": "kimi-k3.1-pro"
@@ -54,6 +108,52 @@
       },
       "critical": {
         "model": "kimi-k3.1-pro"
+      }
+    },
+    "fallbacks": {
+      "roles": {
+        "assistant": [
+          {
+            "model": "glm-5.3-flash"
+          }
+        ],
+        "coordinator": [
+          {
+            "model": "qwen3.7-plus"
+          }
+        ],
+        "implementer": [
+          {
+            "model": "deepseek-v4.1-flash"
+          }
+        ],
+        "specialist": [
+          {
+            "model": "glm-5.3"
+          }
+        ],
+        "architect": [
+          {
+            "model": "qwen4-max"
+          }
+        ],
+        "reviewer": [
+          {
+            "model": "glm-5.3"
+          }
+        ]
+      },
+      "lanes": {
+        "architecture": [
+          {
+            "model": "qwen4-max"
+          }
+        ],
+        "critical": [
+          {
+            "model": "glm-5.3"
+          }
+        ]
       }
     }
   },

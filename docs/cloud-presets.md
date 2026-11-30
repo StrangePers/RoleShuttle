@@ -7,8 +7,8 @@ Read a preset from any installed RoleShuttle wheel. Running `roleshuttle preset 
 | Assistant | gpt-6-luna | low | deepseek-v4.1-flash |
 | Coordinator | gpt-6.2-sol | low | deepseek-v4.1-flash |
 | Implementer | gpt-6.2-sol | medium | kimi-k2.7-code |
-| Specialist | gpt-6.2-sol | high | deepseek-v4.1-flash |
-| Architect | gpt-6.2-astra | medium | gemini-4-argon |
+| Specialist | gpt-6.2-sol | high | deepseek-v4-pro |
+| Architect | gpt-6.2-astra | medium | kimi-k3.1-pro |
 | Reviewer | gpt-6.2-astra | medium | kimi-k3.1-pro |
 
 The Go preset also assigns `kimi-k3.1-pro` to the `architecture` and `critical` task categories. Choose a lane explicitly when the task calls for it. For example, `--role architect` retrieves the agent role while `--lane architecture` retrieves the saved task-category override. The Codex effort settings apply only to Codex.
@@ -50,3 +50,45 @@ See the [worked example](../examples/choose-workers.md) and the role guide in `r
 > Keep my current chat model. Use the Codex preset for implementation and review. Show me the two assignments before sending any project code.
 
 The agent can query both assignments without a provider account. For a Codex text proposal or review it can invoke the [native subscription stage](codex-stage.md). For execution it must check project permissions, model availability, subscription or billing policy, and support for the requested effort in the user's own client or runtime. Collect the actual model and checks with the result. These snapshots describe configured choices and do not establish current access, speed or cost. The built-in Ollama delegate accepts a separate local profile.
+
+
+## Fallbacks and launch modes
+
+Each Codex and Go template defines a fallback for every role and for the
+`architecture` and `critical` categories. A saved primary whose model matches a
+template inherits its fallback. **Advanced settings → Ordered fallback overrides**
+replaces the list for the selected role or category. An empty list disables the
+default for that entry. The CLI prints the complete template, including
+fallbacks, with `roleshuttle preset NAME`.
+
+Choose **Recommended** when preparing a task to compare fresh Codex and Go
+quota windows among routes that the project authorizes. The selector can skip
+one unavailable model, or skip a whole subscription when its quota or admission
+fails. It preserves a 15% reserve. The task pins its candidate list at
+preparation. After submission, an uncertain outcome requires reconciliation
+before further work on that attempt.
+
+**Free only** supports bounded and medium tasks. It tries the approved local
+Mac route and up to three exact, zero-price OpenRouter models, admitted from
+the current catalogue. OpenRouter uses a dedicated key for a workspace with
+BYOK disabled, confirms zero cost and no BYOK on the receipt, and disables
+provider fallback. The optional Windows adapter uses an existing local
+Console free-worker installation configured through
+`ROLESHUTTLE_FREE_ADAPTER_ROOT`. Configure the dedicated key file using
+`AGENT_CONSOLE_OPENROUTER_FREE_KEY_FILE` and set
+`ROLESHUTTLE_OPENROUTER_BYOK_DISABLED=1` after verifying the key's workspace.
+
+**OpenCode Free catalogue** refreshes metadata in an isolated guest process.
+A separate test request can verify a specific model for 24 hours. Every task
+rechecks the model against the guest catalogue before submission. A 429
+invalidates the test result and records the provider's retry time. The guest
+route keeps Extra Usage disabled.
+
+## Text role stages
+
+Use **Run a text role stage** to select a registered project, a saved role,
+and the material to send. The project must explicitly allow the provider and
+external transfer. A review stage also asks for the author's model, which is
+excluded from the reviewer candidates. Stages return text and a separate
+receipt. They do not edit the project or approve a task. Patch generation and
+acceptance stay in the task panel.

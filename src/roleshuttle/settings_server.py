@@ -14,7 +14,7 @@ import webbrowser
 from . import advanced_settings, checkout_page, local_panel, project_registration
 from .local_tasks import discover_project
 from .model_settings import EFFORTS, LANES, PROVIDERS, ROLES, RevisionConflict
-from .model_settings import preset_assignments, read_settings, save_settings
+from .model_settings import preset_assignments, preset_fallbacks, read_settings, save_settings
 from .recommended import preview_snapshot
 
 POST_LIMITS = {"/api/settings": 16_384, "/api/recommended": 1_048_576,
@@ -79,7 +79,8 @@ class SettingsHandler(BaseHTTPRequestHandler):
         elif self.path == "/api/settings":
             try:
                 self.json_reply(200, {**read_settings(), "roles": ROLES, "lanes": LANES,
-                                      "providers": PROVIDERS, "efforts": EFFORTS, "presets": preset_assignments()})
+                                      "providers": PROVIDERS, "efforts": EFFORTS, "presets": preset_assignments(),
+                                      "preset_fallbacks": preset_fallbacks()})
             except (ValueError, OSError, sqlite3.Error):
                 self.json_reply(409, {"error": "Cannot read the local settings database"})
         elif self.path == "/api/advanced-settings":

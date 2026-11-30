@@ -88,7 +88,10 @@ document.querySelector("#reload").addEventListener("click", load);
 document.querySelector("#load-preset").addEventListener("click", () => {
     if (!current) return;
     render(current.presets[preset.value]);
-    status.textContent = "Preset loaded into the draft. Save to apply it.";
+    const lists = current.preset_fallbacks[preset.value].roles;
+    const summary = Object.entries(lists).map(([role, models]) =>
+        role + " → " + models.map(model => model.model_id).join(", ")).join(" · ");
+    status.textContent = "Preset loaded into the draft. Save to apply it. Default fallbacks: " + summary;
 });
 document.querySelector("#settings").addEventListener("submit", async event => {
     event.preventDefault();
@@ -136,7 +139,7 @@ function renderPreview(decision) {
         : "Route identified. Admission checks did not pass.";
     if (selected) {
         appendText(routingResult, "h3", decision.assigned_model);
-        appendText(routingResult, "p", [selected, decision.assigned_provider, decision.effort].filter(Boolean).join(" · "));
+        appendText(routingResult, "p", [selected, decision.assigned_provider, decision.effort].filter(Boolean).join(" Â· "));
     }
     for (const reason of decision.reason || []) appendText(routingResult, "p", reason);
     if (decision.recommended) {
@@ -144,15 +147,15 @@ function renderPreview(decision) {
         const pools = appendText(routingResult, "ul", "");
         for (const [name, pool] of Object.entries(decision.recommended.pools)) {
             appendText(pools, "li", pool.known
-                ? `${name} · ${pool.used_percent}% used · pressure ${pool.pressure}`
-                : `${name} · ${pool.reason}`);
+                ? `${name} Â· ${pool.used_percent}% used Â· pressure ${pool.pressure}`
+                : `${name} Â· ${pool.reason}`);
         }
     }
     if (decision.saved_candidates?.length) {
         appendText(routingResult, "h3", "Saved assignment and fallbacks");
         const list = appendText(routingResult, "ol", "");
         for (const candidate of decision.saved_candidates) {
-            appendText(list, "li", [candidate.provider,candidate.model_id,candidate.effort].filter(Boolean).join(" · "));
+            appendText(list, "li", [candidate.provider,candidate.model_id,candidate.effort].filter(Boolean).join(" Â· "));
         }
     }
     if (!decision.alternatives.length) return;
@@ -161,7 +164,7 @@ function renderPreview(decision) {
         const entry = appendText(routingResult, "details", "");
         const verdict = row.execution_admissible ? "Passes snapshot checks"
             : row.eligible ? "Plan only" : "Ineligible";
-        appendText(entry, "summary", `${row.route} · ${row.model} · ${verdict}`);
+        appendText(entry, "summary", `${row.route} Â· ${row.model} Â· ${verdict}`);
         if (row.reasons.length) {
             const reasons = appendText(entry, "ul", "");
             for (const reason of row.reasons) appendText(reasons, "li", reason);
@@ -180,7 +183,7 @@ routing.addEventListener("submit", async event => {
     }
     previewButton.disabled = true;
     snapshotFile.disabled = true;
-    routingStatus.textContent = "Evaluating snapshot…";
+    routingStatus.textContent = "Evaluating snapshotâ€¦";
     try {
         renderPreview(await request(JSON.parse(await file.text()),
             document.querySelector("#preview-advanced").checked ? "/api/advanced-preview" : "/api/recommended"));
@@ -304,7 +307,7 @@ function showTask(task) {
     const route = [decision.assigned_provider, decision.assigned_model, decision.effort].filter(Boolean).join(" / ");
     taskStatus.textContent = [task.title, task.task_id, task.status, task.phase, route,
         task.attempt && `Attempt ${task.attempt}`,
-        ...(task.reasons || decision.reason || [])].filter(Boolean).join(" · ");
+        ...(task.reasons || decision.reason || [])].filter(Boolean).join(" Â· ");
     historyLink.href = task.history_url;
     historyLink.hidden = false;
     if (task.question_error) questionStatus.textContent = task.question_error;
@@ -357,7 +360,7 @@ function updateTaskControls() {
         || task.correction_fingerprint !== reviewedDiff.fingerprint || feedbackLength < 10 || feedbackLength > 8000;
     checkResults.replaceChildren(...(task?.checks || []).map(check => {
         const row = document.createElement("li");
-        row.textContent = `${check.id} · ${check.status}`;
+        row.textContent = `${check.id} Â· ${check.status}`;
         return row;
     }));
 }
@@ -418,7 +421,7 @@ taskForm.addEventListener("submit", async event => {
     };
     prepareRequest ??= crypto.randomUUID();
     setTaskBusy(true);
-    taskStatus.textContent = "Preparing task in r28…";
+    taskStatus.textContent = "Preparing task in r28â€¦";
     try {
         showTask(await request({request_id: prepareRequest, contract}, "/api/console/prepare"));
     } catch (error) {
@@ -432,7 +435,7 @@ launchButton.addEventListener("click", async () => {
     if (busy || !preparedTask?.can_launch) return;
     const {task_id, revision} = preparedTask;
     setTaskBusy(true);
-    taskStatus.textContent = "Starting r28 execution…";
+    taskStatus.textContent = "Starting r28 executionâ€¦";
     try {
         showTask(await request({task_id, revision}, "/api/console/launch"));
     } catch (error) {
@@ -458,7 +461,7 @@ cancelDialog.addEventListener("close", async () => {
     if (cancelDialog.returnValue !== "stop" || busy || !preparedTask?.can_cancel) return;
     const {task_id, revision} = preparedTask;
     setTaskBusy(true);
-    taskStatus.textContent = "Requesting cancellation in r28…";
+    taskStatus.textContent = "Requesting cancellation in r28â€¦";
     try {
         const task = await request({task_id, revision}, "/api/console/cancel");
         clearDiff();
@@ -519,7 +522,7 @@ diffButton.addEventListener("click", async () => {
         diffText.textContent = view.diff || "No text diff";
         diffText.hidden = false;
         const state = view.truncated ? "Diff is truncated" : view.reviewable ? "Current diff" : "Diff is not reviewable";
-        reviewStatus.textContent = [state, ...(view.violations || [])].join(" · ");
+        reviewStatus.textContent = [state, ...(view.violations || [])].join(" Â· ");
         diffText.focus();
     } catch (error) {
         reviewStatus.textContent = error.message;
@@ -533,9 +536,9 @@ async function submitReview(action, feedback) {
     const {fingerprint} = reviewedDiff;
     setTaskBusy(true);
     const messages = {
-        check: ["Starting r28 checks…", "Checks started. See their status above."],
-        accept: ["Accepting the checked result…", "Result accepted by r28."],
-        correct: ["Sending feedback to r28…", "Correction started. Open the new diff when it is ready."],
+        check: ["Starting r28 checksâ€¦", "Checks started. See their status above."],
+        accept: ["Accepting the checked resultâ€¦", "Result accepted by r28."],
+        correct: ["Sending feedback to r28â€¦", "Correction started. Open the new diff when it is ready."],
     };
     const [pending, confirmed] = messages[action];
     reviewStatus.textContent = pending;
@@ -545,7 +548,7 @@ async function submitReview(action, feedback) {
         const task = await request(packet, "/api/console/" + action);
         if (action === "correct") {
             if (!task.active && task.attempt === preparedTask.attempt) {
-                throw new Error(task.reasons?.join(" · ") || "r28 could not start the correction.");
+                throw new Error(task.reasons?.join(" Â· ") || "r28 could not start the correction.");
             }
             clearDiff();
             correctionForm.reset();
@@ -654,7 +657,7 @@ registrationForm.addEventListener("submit", async event => {
     const automaticCloud = [];
     if (registrationFields.codex.checked) automaticCloud.push("codex");
     if (registrationFields.opencodeGo.checked) automaticCloud.push("opencode_go");
-    registrationStatus.textContent = "Preparing project preview…";
+    registrationStatus.textContent = "Preparing project previewâ€¦";
     try {
         const payload = {
             path: registrationFields.path.value,
@@ -697,7 +700,7 @@ registrationConfirm.addEventListener("click", async () => {
     invalidateRegistrationPreview();
     fieldset.disabled = true;
     registrationCancel.disabled = true;
-    registrationStatus.textContent = "Registering project…";
+    registrationStatus.textContent = "Registering projectâ€¦";
     try {
         const project = await request({preview_id: previewId, confirmed: true}, "/api/local/project-confirm");
         registrationStatus.textContent = `Registered ${project.id}. Select it under New task.`;
@@ -795,14 +798,14 @@ function displayLocalTask(task) {
     localTask = task;
     if (checkSetupChanged || !checkSetup) loadTaskCheckSetup(task);
     localField("controls").hidden = false;
-    const base = task.contract.mode === "read" ? " · Base " + task.contract.base_revision.slice(0, 7) : "";
-    localField("id").textContent = task.contract.title + " · " + task.task_id + base;
+    const base = task.contract.mode === "read" ? " Â· Base " + task.contract.base_revision.slice(0, 7) : "";
+    localField("id").textContent = task.contract.title + " Â· " + task.task_id + base;
     localField("status").textContent = "Task status: " + task.status +
-        (task.check_receipt?.passed ? " · Checks passed" : "");
+        (task.check_receipt?.passed ? " Â· Checks passed" : "");
     const operation=task.model_operation;
     if (operation?.stream_failure) localField("status").textContent += " · " + operation.stream_failure.message;
     if (operation?.interruption?.local_connection_closed) {
-        localField("status").textContent += " · Go connection closed locally. Provider cancellation is unconfirmed.";
+        localField("status").textContent += " Â· Go connection closed locally. Provider cancellation is unconfirmed.";
     }
     const goRequest = operation?.provider === "opencode_go" ? operation.go_request : undefined;
     const hasRequest = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(goRequest?.log_id || "");
@@ -835,7 +838,7 @@ function displayLocalTask(task) {
             extra_usage_unverified: "Could not confirm that Extra Usage is off. Lookup skipped.",
             invalid_response_id: "The saved Go response ID cannot be used for lookup.",
         };
-        localField("status").textContent += " · " + messages[reconciliation.outcome] +
+        localField("status").textContent += " Â· " + messages[reconciliation.outcome] +
             " Checked " + new Date(reconciliation.checked_at).toLocaleString() + ".";
     }
     const closure = task.go_closure;
@@ -848,10 +851,10 @@ function displayLocalTask(task) {
         ? "Closed manually " + new Date(closure.closed_at).toLocaleString() + "\n" + closure.comment : "";
     const input=task.panel_input;
     localField("route").textContent = operation ? [
-        (operation.routing_category || "medium") + " · " + operation.route,
+        (operation.routing_category || "medium") + " Â· " + operation.route,
         operation.provider, operation.model,
         ...(operation.skipped_routes || []).map(row => "Skipped " + row.route + " (" + row.reason + ")"),
-    ].join(" · ") : input?.candidates ? "Queued routes: " + input.candidates.map(row => row.route).join(" → ") : "";
+    ].join(" Â· ") : input?.candidates ? "Queued routes: " + input.candidates.map(row => row.route).join(" â†’ ") : "";
     localField("question").textContent = task.phase === "waiting_model_input" ? task.model_operation.question : "";
     localField("message-label").hidden = !["waiting_model_input", "patch_applied"].includes(task.phase) || task.status === "accepted";
     localField("proof-label").hidden = task.contract.acceptance_mode !== "project" || task.status !== "review";
@@ -910,6 +913,9 @@ function selectedLocalProject() {
 
 function canPrepareLocal(project) {
     if (!project) return false;
+    if (localField("launch-mode").value === "free") {
+        return project.free_allowed && ["bounded", "medium"].includes(localField("category").value);
+    }
     return project.allowed_categories
         ? project.allowed_categories.includes(localField("category").value)
         : project.model_allowed;
@@ -953,7 +959,7 @@ async function loadLocalCatalog() {
     const {assignment, configured_assignment: configured} = localCatalog;
     const execution = assignment.provider === "opencode_go"
         ? `Autonomous execution: OpenCode Go ${assignment.model_id}.`
-        : `Autonomous execution: Codex ${assignment.model_id} · ${assignment.effort}.`;
+        : `Autonomous execution: Codex ${assignment.model_id} Â· ${assignment.effort}.`;
     if (configured?.provider === "opencode_go" && assignment.provider !== "opencode_go") {
         localField("model").textContent = `Saved implementer: OpenCode Go ${configured.model_id}. ${execution} OpenCode Go credential is unavailable to RoleShuttle.`;
     } else {
@@ -963,7 +969,7 @@ async function loadLocalCatalog() {
     }
     localField("records").replaceChildren(new Option("Open a task", ""));
     for (const task of localCatalog.tasks) {
-        localField("records").add(new Option(task.title + " · " + task.status, task.id));
+        localField("records").add(new Option(task.title + " Â· " + task.status, task.id));
     }
     if (localTask) localField("records").value = localTask.task_id;
     if (taskTarget && /^[0-9a-f]{32}$/.test(taskTarget)) {
@@ -974,6 +980,98 @@ async function loadLocalCatalog() {
 }
 
 localField("project").addEventListener("change", updateLocalProjects);
+localField("launch-mode").addEventListener("change", () => {
+    localField("prepare").disabled = !canPrepareLocal(selectedLocalProject());
+});
+const freeModel = localField("free-model");
+const freeRefresh = localField("free-refresh");
+const freeProbe = localField("free-probe");
+const freeStatus = localField("free-status");
+let freeRetryAt = {};
+const retryLabel = seconds => new Intl.DateTimeFormat("ru-RU", {
+    dateStyle: "medium", timeStyle: "long",
+}).format(seconds * 1000);
+
+function renderFreeProbe() {
+    const deadline = freeRetryAt[freeModel.value];
+    const waiting = deadline > Date.now() / 1000;
+    freeProbe.disabled = !freeModel.value || waiting || freeRefresh.disabled || freeModel.disabled;
+    if (waiting) {
+        freeStatus.textContent = "OpenCode Free returned 429. Retry after " + retryLabel(deadline) + ".";
+        setTimeout(() => {
+            if (freeRetryAt[freeModel.value] === deadline && !freeModel.disabled) {
+                renderFreeProbe();
+                if (!freeProbe.disabled) freeStatus.textContent = "Retry is available.";
+            }
+        }, Math.min(2147483647, Math.ceil(deadline * 1000 - Date.now()) + 100));
+    }
+}
+
+freeModel.addEventListener("change", () => {
+    freeStatus.textContent = "";
+    renderFreeProbe();
+});
+
+freeRefresh.addEventListener("click", async () => {
+    freeRefresh.disabled = true;
+    freeModel.disabled = true;
+    freeProbe.disabled = true;
+    freeStatus.textContent = "Loading the guest catalogue…";
+    const previous = freeModel.value;
+    freeModel.replaceChildren();
+    try {
+        const result = await request({}, "/api/local/free-catalog");
+        freeRetryAt = result.retry_at;
+        freeModel.replaceChildren(...result.models.map(model => new Option(model, model)));
+        if (result.models.includes(previous)) freeModel.value = previous;
+        freeStatus.textContent = result.models.length + " free models in the guest catalogue · "
+            + result.verified.length + " verified for task launches.";
+    } catch (error) {
+        freeStatus.textContent = error.message;
+    } finally {
+        freeRefresh.disabled = false;
+        freeModel.disabled = !freeModel.options.length;
+        renderFreeProbe();
+    }
+});
+
+freeProbe.addEventListener("click", async () => {
+    const model = freeModel.value;
+    freeRefresh.disabled = true;
+    freeModel.disabled = true;
+    freeProbe.disabled = true;
+    freeStatus.textContent = "Checking " + model + "…";
+    try {
+        const result = await request({model}, "/api/local/free-probe");
+        if (result.status === "rate_limited") {
+            freeRetryAt[model] = result.retry_at;
+            freeStatus.textContent = "OpenCode Free returned 429. No retry time was provided.";
+        } else {
+            freeStatus.textContent = "Guest test succeeded. This model is available for new Free only tasks.";
+        }
+    } catch (error) {
+        freeStatus.textContent = error.message;
+    } finally {
+        freeRefresh.disabled = false;
+        freeModel.disabled = false;
+        renderFreeProbe();
+    }
+});
+
+localField("preset-quota").addEventListener("click", async () => {
+    const button = localField("preset-quota");
+    const status = localField("preset-quota-status");
+    button.disabled = true;
+    try {
+        const result = await request({}, "/api/local/preset-status");
+        status.textContent = Object.entries(result.used_percent).map(([name, value]) =>
+            name + " " + (value === null ? "unavailable" : value + "% used")).join(" · ");
+    } catch (error) {
+        status.textContent = error.message;
+    } finally {
+        button.disabled = false;
+    }
+});
 localField("category").addEventListener("change", () => {
     localField("prepare").disabled = !canPrepareLocal(selectedLocalProject());
 });
@@ -992,7 +1090,7 @@ localField("form").addEventListener("submit", async event => {
         const paths = [...localField("paths").querySelectorAll(":checked")].map(field => field.value);
         displayLocalTask(await request({project_id: localField("project").value, title: localField("task-title").value,
             prompt: localField("input").value, allowed_paths: paths, assignment: localCatalog.assignment,
-            category: localField("category").value, request_id: crypto.randomUUID()}, "/api/local/prepare"));
+            category: localField("category").value, launch_mode: localField("launch-mode").value, request_id: crypto.randomUUID()}, "/api/local/prepare"));
         await loadLocalCatalog();
     } catch (error) { localField("status").textContent = error.message; }
     finally { button.disabled = !canPrepareLocal(selectedLocalProject()); }
@@ -1039,7 +1137,7 @@ localField("actions").addEventListener("click", async event => {
             localField("diff").hidden = false;
         } else if (action === "check-log") {
             const log = localField("check-log");
-            const header = result.check_id + " · Receipt " + result.receipt_id;
+            const header = result.check_id + " Â· Receipt " + result.receipt_id;
             const notice = result.truncated ? "\nEarlier output omitted." : "";
             log.textContent = header + notice + "\n\n" + (result.text || "The check produced no output.");
             log.hidden = false;
@@ -1074,7 +1172,7 @@ async function loadArchive() {
         if (!items.length) return;
         archiveTasks.replaceChildren(new Option("Open an archived task", ""));
         for (const item of items) {
-            archiveTasks.add(new Option(item.title + " · " + item.status, item.task_id));
+            archiveTasks.add(new Option(item.title + " Â· " + item.status, item.task_id));
         }
         archive.hidden = false;
         if (archiveTarget && /^[0-9a-f]{32}$/.test(archiveTarget)) {
@@ -1098,7 +1196,7 @@ archiveTasks.addEventListener("change", async () => {
         const task = await request({task_id: taskId}, "/api/local/archive-card");
         if (archiveTasks.value !== taskId) return;
         document.querySelector("#archive-card-title").textContent = task.title;
-        document.querySelector("#archive-card-id").textContent = task.task_id + " · " + task.status;
+        document.querySelector("#archive-card-id").textContent = task.task_id + " Â· " + task.status;
         document.querySelector("#archive-receipts").textContent = task.receipts.length
             ? JSON.stringify(task.receipts, null, 2) : "No attempt receipts were saved.";
         document.querySelector("#archive-diff-status").textContent =
@@ -1135,7 +1233,7 @@ function updateAdvanced(current) {
     displayAdvanced(current.settings);
     const older = current.history.filter(item => item.revision !== current.revision);
     advancedField("revisions").replaceChildren(...older.map(item =>
-        new Option(item.saved_at + " · " + item.revision.slice(0, 8), item.revision)));
+        new Option(item.saved_at + " Â· " + item.revision.slice(0, 8), item.revision)));
     advancedField("local-selected").replaceChildren(...current.settings.local_servers.map(item =>
         new Option(item.id,item.id)));
     advancedField("local-refresh").disabled = !current.settings.local_servers.length;
@@ -1222,8 +1320,46 @@ advancedField("local-refresh").addEventListener("click", async () => {
         output.textContent = status.available ? [
             "Connected.", ...status.models.map(model => [model.id,
               model.loaded ? "loaded" : model.loading ? "loading" : "available",
-              model.allowed ? "allowed" : "outside saved list"].join(" · ")),
+              model.allowed ? "allowed" : "outside saved list"].join(" Â· ")),
         ].join("\n") : status.reason;
     } catch (error) { output.textContent = error.message; }
     finally { button.disabled = !advancedField("local-selected").options.length; }
+});
+
+
+const roleStage = name => document.querySelector("#role-stage-" + name);
+document.querySelector("#role-stages").addEventListener("toggle", async event => {
+    if (!event.currentTarget.open) return;
+    try {
+        const result = await request(undefined, "/api/local-tasks");
+        roleStage("project").replaceChildren(...result.projects.map(project => new Option(project.name, project.id)));
+    } catch (error) {
+        roleStage("status").textContent = error.message;
+    }
+});
+roleStage("role").addEventListener("change", () => {
+    const reviewing = roleStage("role").value === "reviewer";
+    roleStage("author-label").hidden = !reviewing;
+    roleStage("author").required = reviewing;
+});
+roleStage("form").addEventListener("submit", async event => {
+    event.preventDefault();
+    const button = roleStage("run");
+    if (button.disabled) return;
+    button.disabled = true;
+    roleStage("status").textContent = "Checking the saved assignment…";
+    roleStage("result").textContent = "";
+    try {
+        const result = await request({
+            project_id: roleStage("project").value, role: roleStage("role").value,
+            prompt: roleStage("prompt").value, approved: roleStage("approved").checked,
+            author_model: roleStage("author").value,
+        }, "/api/local/role-stage");
+        roleStage("status").textContent = result.model + " · " + result.status + " · " + result.stage_id;
+        roleStage("result").textContent = result.result;
+    } catch (error) {
+        roleStage("status").textContent = error.message;
+    } finally {
+        button.disabled = false;
+    }
 });

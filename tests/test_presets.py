@@ -17,7 +17,7 @@ class CloudPresets(unittest.TestCase):
         self.assertEqual(self.lookup(), ["codex", "opencode-go", "openrouter-free"])
         self.assertEqual(self.lookup("codex", "--role", "reviewer"),
                          {"model": "gpt-6.2-astra", "effort": "medium"})
-        self.assertEqual(self.lookup("opencode-go", "--role", "architect"), {"model": "gemini-4-argon"})
+        self.assertEqual(self.lookup("opencode-go", "--role", "architect"), {"model": "kimi-k3.1-pro"})
         self.assertEqual(self.lookup("opencode-go", "--lane", "architecture"), {"model": "kimi-k3.1-pro"})
 
     def test_free_policy(self):
