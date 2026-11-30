@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from roleshuttle.local_tasks import register_project
 from roleshuttle.model_settings import save_settings
-from roleshuttle.opencode import apply_approved, request_correction as correction, request_review as review
+from roleshuttle.opencode import apply_approved, preapply_checks, request_correction as correction, request_review as review
 
 
 class RecoveryReviewTests(unittest.TestCase):
@@ -172,7 +172,12 @@ class RecoveryReviewTests(unittest.TestCase):
             self.assertEqual(followup["source_review"], initial["id"])
             self.assertIn(denied["review"], prompts[-1])
             self.assertIn("(2, 1)", prompts[-1])
-            final = review.run(checkout, "session", correction_receipt=followup["id"])
+            check = preapply_checks.check_candidate(checkout, "session", followup["id"])
+            with self.assertRaisesRegex(ValueError, "does not match"):
+                review.run(checkout, "session", correction_receipt=first["id"], check_receipt=check)
+            final = review.run(checkout, "session", correction_receipt=followup["id"], check_receipt=check)
+            self.assertEqual(final["current_check_receipt"], check)
+            self.assertIn("verified_checks_on_final_candidate", prompts[-1])
             self.assertEqual(final["rejected_review"], denied["id"])
             self.assertIn(denied["review"], prompts[-1])
             result = apply_approved.apply(checkout, "session", final["id"])

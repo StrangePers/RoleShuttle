@@ -20,7 +20,7 @@ _PUBLIC_FIELDS = (
     "id", "state", "role", "assigned", "returned_model", "usage", "provider_useBalance",
     "allow_extra_usage", "review", "decision", "diff", "diff_sha256", "files",
     "source_review", "correction_receipt", "review_receipt", "check_receipt",
-    "failed_check_receipt", "failed_check_ids", "rejected_review",
+    "failed_check_receipt", "failed_check_ids", "rejected_review", "current_check_receipt",
 )
 _OPERATIONS = {
     "review": ("request_review", "reviewer", "correction", "correction_receipt"),
@@ -52,8 +52,8 @@ class WorkflowTools:
     def begin(self):
         return {"workflow_id": self.workflow_prefix + uuid4().hex, "workspace": self.workspace.name}
 
-    def review(self, workflow, correction_receipt=None):
-        return self._call("review", workflow, correction_receipt)
+    def review(self, workflow, correction_receipt=None, check_receipt=None):
+        return self._call("review", workflow, correction_receipt, check_receipt=check_receipt)
 
     def correct(self, workflow, review_receipt):
         return self._call("correction", workflow, review_receipt)
@@ -75,7 +75,7 @@ class WorkflowTools:
             raise ValueError("A completed receipt is required")
         return record
 
-    def _call(self, operation, workflow, identity):
+    def _call(self, operation, workflow, identity, *, check_receipt=None):
         if not isinstance(workflow, str) or not re.fullmatch(self.workflow_prefix + r"[0-9a-f]{32}", workflow):
             raise ValueError("Use the workflow ID for this workspace and private profile")
         module, role, category, reference = _OPERATIONS[operation]
@@ -89,6 +89,10 @@ class WorkflowTools:
             if operation == "review":
                 command.append("--correction-receipt")
             command.append(identity)
+        if check_receipt is not None:
+            if not _RECEIPT_ID.fullmatch(check_receipt) or identity is None:
+                raise ValueError("A check receipt requires a correction receipt")
+            command.extend(("--check-receipt", check_receipt))
         env = {
             **os.environ,
             "ROLESHUTTLE_HOME": str(self.profile),
@@ -111,7 +115,8 @@ class WorkflowTools:
             record = json.loads(result.stdout)
             if (record["state"] != "completed" or record["session"] != workflow or record["role"] != role
                     or not _RECEIPT_ID.fullmatch(record["id"]) or not _RECEIPT_ID.fullmatch(record["diff_sha256"])
-                    or identity is not None and record.get(reference) != identity):
+                    or identity is not None and record.get(reference) != identity
+                    or check_receipt is not None and record.get("current_check_receipt") != check_receipt):
                 raise ValueError("Receipt is not bound to this workflow")
             if operation != "apply":
                 confirm(record, role)
@@ -138,9 +143,10 @@ def serve(tools):
         return tools.begin()
 
     @server.tool()
-    def roleshuttle_request_review(workflow_id: str, correction_receipt: str | None = None) -> dict[str, Any]:
-        """Review the current diff, or independently review an exact correction receipt in this workflow."""
-        return call(tools.review, workflow_id, correction_receipt)
+    def roleshuttle_request_review(workflow_id: str, correction_receipt: str | None = None,
+                                  check_receipt: str | None = None) -> dict[str, Any]:
+        """Review the current diff or an exact correction with optional operator-issued check evidence."""
+        return call(tools.review, workflow_id, correction_receipt, check_receipt)
 
     @server.tool()
     def roleshuttle_request_correction(workflow_id: str, review_receipt: str) -> dict[str, Any]:

@@ -381,6 +381,13 @@ receipt to `roleshuttle_request_correction` in the same workflow. The implemente
 receives the rejected candidate and the latest findings. Review the resulting
 correction in the same workflow and apply it using the new approval receipt.
 
+For a trusted candidate that the operator authorizes for local testing, run
+`python -I -m roleshuttle.opencode.preapply_checks <checkout> <workflow-id> <correction-id>`.
+Pass the resulting ID as `check_receipt` to the MCP final review or as
+`--check-receipt` to `roleshuttle.opencode.request_review`. The reviewer receives
+the registered check results for that exact candidate. Application still
+requires independent approval and reruns the registered checks.
+
 The Windows candidate was discovered by the installed Codex app server and Qwen
 Code. A separate test ran the complete refusal and recovery cycle over stdio on
 the installed wheel with an offline provider fixture, including replay from a

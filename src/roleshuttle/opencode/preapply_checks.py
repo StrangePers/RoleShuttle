@@ -38,7 +38,7 @@ def candidate_diagnostic(log, target, names):
 
 
 
-def verify(directory, final, change, after):
+def verify(directory, final, change, after, *, for_review=False):
     home = profile_home()
     task_id = change["task_id"]
     fingerprint = change["worktree_fingerprint"]
@@ -76,7 +76,7 @@ def verify(directory, final, change, after):
             current_checks(db, task, target)
         passed = stable and len(rows) == len(checks) and all(row["status"] == "passed" for row in rows)
         key = review.digest(uuid4().hex)
-        path = correction.receipt_path("preapply-check", key)
+        path = correction.receipt_path("review-check" if for_review else "preapply-check", key)
         path.parent.mkdir(exist_ok=True)
         record = dict(id=key, passed=passed, started=started, finished=review.now(),
                       review_receipt=final["id"], correction_receipt=change["id"],
@@ -84,6 +84,10 @@ def verify(directory, final, change, after):
                       task_id=task_id, worktree_fingerprint=fingerprint, diff_sha256=change["diff_sha256"],
                       worktree_unchanged=stable, checks=rows)
         review.save(path, record)
+        if for_review:
+            if not passed or not rows:
+                raise ValueError("Registered checks must pass before issuing review evidence")
+            return key
         if not passed:
             failed = [row["id"] for row in rows if row["status"] != "passed"]
             reason = "Registered acceptance checks failed: " + (", ".join(failed) or "worktree changed")
@@ -93,3 +97,16 @@ def verify(directory, final, change, after):
                 reason += ". Candidate error: " + json.dumps(diagnostic, ensure_ascii=False)
             raise ValueError(reason + ". Checkout untouched. New review required. Check receipt " + key)
         return key
+
+
+def check_candidate(directory, session, correction_id):
+    _, _, view = correction.corrected_view(directory, session, correction_id)
+    change = json.loads(correction.receipt_path("correction", correction_id).read_bytes())
+    from .apply_approved import confirm
+    confirm(change, "implementer")
+    return verify(directory, {**change, "id": None}, change, view["candidate_contents"], for_review=True)
+
+
+if __name__ == "__main__":
+    import sys
+    print(check_candidate(Path(sys.argv[1]).resolve(strict=True), sys.argv[2], sys.argv[3]))

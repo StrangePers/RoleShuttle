@@ -193,7 +193,7 @@ def corrected_view(directory, session, cid):
                                fingerprint=review.digest(view["fingerprint"] + c["diff_sha256"]),
                                source_review=old["id"], source_diff=view["diff"], source_findings=old["review"],
                                failed_acceptance_receipt=rejection, previous_rejection=previous,
-                               candidate_contents=candidate,
+                               candidate_contents=candidate, candidate_worktree_fingerprint=c["worktree_fingerprint"],
                                registered_checks=registered_checks(project) if previous is not None else [])
 
 

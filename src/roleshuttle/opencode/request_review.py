@@ -135,7 +135,7 @@ def final_decision(response):
     return parsed["decision"], parsed["review"]
 
 
-def rereview_prompt(base, view, *, include_failed_check=True):
+def rereview_prompt(base, view, *, include_failed_check=True, current_check=None):
     evidence = {
         "base_revision": base,
         "original_diff_base_to_reviewed_candidate": view["source_diff"],
@@ -167,8 +167,11 @@ def rereview_prompt(base, view, *, include_failed_check=True):
         evidence["registered_checks"] = view["registered_checks"]
         instruction = (instruction.rstrip("\n") +
                        " The previous final review requested changes. Verify that this candidate addresses it. "
-                       "The registered checks describe the project contract. They run during application; "
-                       "their results are not supplied here.\n")
+                       "The registered checks describe the project contract. They run during application.")
+        instruction += (" Their results are not supplied here.\n" if current_check is None else "\n")
+    if current_check is not None:
+        evidence["verified_checks_on_final_candidate"] = current_check
+        instruction = instruction.rstrip("\n") + " Distinguish current passing checks from earlier failures.\n"
     return instruction + json.dumps(evidence, ensure_ascii=False, indent=2)
 
 
@@ -178,10 +181,21 @@ def recorded_rereview_prompt(base, view, receipt):
     failed = view.get("failed_acceptance_receipt")
     if failed_id is not None and (failed is None or failed["id"] != failed_id):
         raise ValueError("Failed check receipt does not match the recorded final review")
-    return rereview_prompt(base, view, include_failed_check=failed_id is not None)
+    current = None
+    if receipt.get("current_check_receipt"):
+        from .request_correction import receipt_path
+        current = json.loads(receipt_path("review-check", receipt["current_check_receipt"]).read_bytes())
+        if (current["id"] != receipt["current_check_receipt"] or current["passed"] is not True
+                or current["worktree_unchanged"] is not True or not current["checks"]
+                or current["worktree_fingerprint"] != view["candidate_worktree_fingerprint"]
+                or any(row["status"] != "passed" or row["exit_code"] != 0 for row in current["checks"])
+                or any(current[key] != receipt[key] for key in
+                       ("session", "project", "project_revision", "correction_receipt", "diff_sha256"))):
+            raise ValueError("Current check receipt does not match the reviewed candidate")
+    return rereview_prompt(base, view, include_failed_check=failed_id is not None, current_check=current)
 
 
-def run(directory, session, expected_base=None, expected_diff=None, correction_receipt=None):
+def run(directory, session, expected_base=None, expected_diff=None, correction_receipt=None, check_receipt=None):
     if not re.fullmatch(r"[a-zA-Z0-9:._-]{1,200}", session):
         raise ValueError("Invalid OpenCode session ID")
     def inspect():
@@ -189,6 +203,8 @@ def run(directory, session, expected_base=None, expected_diff=None, correction_r
             return inspect_project(directory)
         from .request_correction import corrected_view
         return corrected_view(directory, session, correction_receipt)
+    if check_receipt is not None and correction_receipt is None:
+        raise ValueError("Check evidence requires a correction receipt")
     epoch = review_epoch(directory)
     project, base, view = inspect()
     fingerprint = digest(view["diff"])
@@ -205,6 +221,8 @@ def run(directory, session, expected_base=None, expected_diff=None, correction_r
         identity.append(correction_receipt)
     if epoch is not None:
         identity.append({"review_epoch": epoch})
+    if check_receipt is not None:
+        identity.append({"current_check_receipt": check_receipt})
     key = digest(json.dumps(identity))
     receipts = profile_home() / "review-receipts"
     receipts.mkdir(exist_ok=True)
@@ -226,7 +244,11 @@ def run(directory, session, expected_base=None, expected_diff=None, correction_r
         failed = view.get("failed_acceptance_receipt")
         if failed is not None:
             context["failed_check_receipt"] = failed["id"]
-        final_prompt = rereview_prompt(base, view)
+        if check_receipt is not None:
+            context["current_check_receipt"] = check_receipt
+        evidence_context = {**context, "session": session, "project": project["id"],
+                            "project_revision": project["revision"], "diff_sha256": fingerprint}
+        final_prompt = recorded_rereview_prompt(base, view, evidence_context)
     recovering = False
     if path.exists():
         old = json.loads(path.read_bytes())
@@ -278,7 +300,7 @@ def run(directory, session, expected_base=None, expected_diff=None, correction_r
                 digest(current_view["source_findings"]) != context["source_findings_sha256"] or
                 digest(current_view["source_diff"]) != context["source_diff_sha256"]):
             raise ValueError("Original review context changed during admission")
-        prompt = recorded_rereview_prompt(base, current_view, context)
+        prompt = recorded_rereview_prompt(base, current_view, evidence_context)
         if prompt != final_prompt:
             raise ValueError("Failed check evidence changed during review admission")
     record = {"id": key, "state": "requesting", "started": now(), "session": session,
@@ -352,8 +374,9 @@ if __name__ == "__main__":
     parser.add_argument("--expected-base")
     parser.add_argument("--expected-diff")
     parser.add_argument("--correction-receipt")
+    parser.add_argument("--check-receipt")
     args = parser.parse_args()
     try:
-        print(json.dumps(run(args.directory.resolve(strict=True), args.session, args.expected_base, args.expected_diff, args.correction_receipt)))
+        print(json.dumps(run(args.directory.resolve(strict=True), args.session, args.expected_base, args.expected_diff, args.correction_receipt, args.check_receipt)))
     except (ValueError, OSError, KeyError, TypeError) as error:
         sys.exit(str(error))
