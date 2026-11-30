@@ -359,16 +359,22 @@ permission configuration. Qwen Code 1.0.0-preview.2 accepted these as
 every tool on that server. Use it only for a server and checkout you authorize.
 
 With a custom Responses provider, the provider also has to expose Codex's MCP
-tools to the model. In the direct local oMLX check, Codex grouped the four tools
-under a `namespace` and oMLX did not expose them as callable functions. A temporary
-loopback bridge flattened those tools and restored their namespaces in the return
-events for the Codex acceptance test. RoleShuttle does not ship that bridge.
+tools to the model and return each call with its original `namespace`. oMLX
+0.8.3 was verified with Codex 0.166.0 and local GLM 5.3 Flash over an existing SSH
+forward. Set the Codex model provider's `base_url` to the forwarded oMLX `/v1`
+endpoint and use `wire_api = "responses"`.
+[oMLX namespace support](https://github.com/jundot/omlx/pull/3664)
 
 `roleshuttle_begin_workflow` allocates an ID without sending anything to a model.
 Pass that ID to review, correction and apply. Keep it with the receipts when
 switching clients or reconnecting. If an operation times out, resume with the
 same workflow and inputs so the existing receipt and its retry guards still
 apply. The server refuses receipts from another workflow.
+
+When a registered check rejects application, request a new review of the
+current checkout in the same workflow. Pass that new review's receipt ID to
+`roleshuttle_request_correction`. RoleShuttle attaches the verified check failure
+to the correction and final review.
 
 The Windows candidate was discovered by the installed Codex app server and Qwen
 Code. A separate test ran the complete refusal and recovery cycle over stdio on
