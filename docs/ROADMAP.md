@@ -9,3 +9,7 @@
 1. Windows candidate acceptance passed on the local T3 installation, hosted CI and a separate Windows VM. See [the release checklist](BACKLOG.md).
 2. Make the wheel available for Windows only after the release checks and an explicit publication decision. The supported workflow is review, correction and application with Extra Usage disabled.
 3. Evaluate remote execution with BenchFlock (agent-mesh) as a separate pilot. BenchFlock owns admission, execution and cancellation. RoleShuttle reviews and accepts the verified diff.
+
+## Client integrations
+
+30 November 2026. Codex and Qwen Code can discover the same local RoleShuttle MCP server. It binds the registered checkout and profile and reuses the guarded review, correction and application flow. The installed candidate passed an offline stdio recovery cycle. Next acceptance uses real model-driven calls in each client. See [client configuration](integrations.md#roleshuttle-mcp-for-codex-qwen-code-and-other-clients).

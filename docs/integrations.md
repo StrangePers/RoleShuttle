@@ -302,3 +302,61 @@ python -m roleshuttle.opencode.install 'C:\path\to\desktop.json'
 Restart OpenCode to load the plugin. The installer updates `plugins/roleshuttle-review.js` and `roleshuttle-review.runtime.json` in the OpenCode user configuration directory. To switch to an updated RoleShuttle environment, run the installer again with the updated desktop descriptor. Review, correction and application use the configured private profile and keep Extra Usage disabled.
 
 A review that fails before transmission can be retried with the same tool inputs in the same dialogue. If delivery is uncertain and the receipt has a provider completion ID, the adapter attempts a read-only lookup. It only recovers a complete response with verified model and subscription billing. Otherwise the receipt remains unconfirmed and the adapter prevents a second submission. Only a verified final approval can authorize application.
+
+## RoleShuttle MCP for Codex, Qwen Code and other clients
+
+RoleShuttle exposes the guarded review, correction and apply tools through one local
+stdio MCP server. Configure it in the agent runtime that owns the conversation.
+A desktop client such as Orca can launch that runtime with its MCP configuration.
+
+Install the wheel with its optional `mcp` extra in the trusted Python environment
+named by the RoleShuttle desktop descriptor. For a local wheel, pass its path
+with `[mcp]` appended to `python -m pip install`. Use a descriptor outside the
+checkout. Its `python` and `profile` fields must point to the installed Python
+and existing private profile. The descriptor's sibling `desktop.py` supplies
+the existing trusted Go credential loader, just as in the OpenCode integration.
+
+Each configured server is bound to one authorized checkout and private profile
+through absolute command-line paths. Register the checkout in that profile with
+the intended file scope, checks and route permissions before dispatching. Use
+separate MCP configurations with distinct server names for separate checkouts.
+
+For **Codex**, add this entry to the Codex configuration used by the client:
+
+```toml
+[mcp_servers.roleshuttle]
+command = "C:/RoleShuttle/venv/Scripts/python.exe"
+args = ["-I", "-B", "-m", "roleshuttle.mcp_tools", "--workspace", "D:/work/example", "--desktop-descriptor", "C:/RoleShuttle/desktop.json"]
+tool_timeout_sec = 310
+```
+
+For **Qwen Code**, add this entry under `mcpServers` in the settings used for the
+workspace:
+
+```json
+{
+  "mcpServers": {
+    "roleshuttle": {
+      "command": "C:/RoleShuttle/venv/Scripts/python.exe",
+      "args": ["-I", "-B", "-m", "roleshuttle.mcp_tools", "--workspace", "D:/work/example", "--desktop-descriptor", "C:/RoleShuttle/desktop.json"],
+      "timeout": 310000
+    }
+  }
+}
+```
+
+Select the conversation model in Codex, Qwen Code or the host application. Edit
+the implementer and reviewer assignments in the bound private RoleShuttle profile.
+This workflow uses the existing guarded OpenCode Go backend for those two roles
+and requires subscription-only billing with Extra Usage off.
+
+`roleshuttle_begin_workflow` allocates an ID without sending anything to a model.
+Pass that ID to review, correction and apply. Keep it with the receipts when
+switching clients or reconnecting. If an operation times out, resume with the
+same workflow and inputs so the existing receipt and its retry guards still
+apply. The server refuses receipts from another workflow.
+
+The Windows candidate was discovered by the installed Codex app server and Qwen
+Code. A separate test ran the complete refusal and recovery cycle over stdio on
+the installed wheel with an offline provider fixture, including replay from a
+new MCP process and exact application of the approved patch.
