@@ -102,7 +102,8 @@ def apply(directory, session, identity):
         require(view["fingerprint"] == final["snapshot_fingerprint"] and view["diff"] == change["diff"]
                 and review.digest(review.recorded_rereview_prompt(final["base"], view, final)) == final["prompt_sha256"],
                 "Candidate or approved prompt changed")
-        after = correction.parse_proposal(change["original_response"], current)
+        after = (view["candidate_contents"] if change.get("rejected_review")
+                 else correction.parse_proposal(change["original_response"], current))
         require(correction.patch(current, after) == change["diff"], "Preimage does not yield the approved patch")
         patch = change["diff"].encode("utf8")
         git(directory, "apply", "--check", "--whitespace=nowarn", "-", data=patch)

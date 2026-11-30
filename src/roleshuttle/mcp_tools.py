@@ -20,7 +20,7 @@ _PUBLIC_FIELDS = (
     "id", "state", "role", "assigned", "returned_model", "usage", "provider_useBalance",
     "allow_extra_usage", "review", "decision", "diff", "diff_sha256", "files",
     "source_review", "correction_receipt", "review_receipt", "check_receipt",
-    "failed_check_receipt", "failed_check_ids",
+    "failed_check_receipt", "failed_check_ids", "rejected_review",
 )
 _OPERATIONS = {
     "review": ("request_review", "reviewer", "correction", "correction_receipt"),
@@ -141,7 +141,7 @@ def serve(tools):
 
     @server.tool()
     def roleshuttle_request_correction(workflow_id: str, review_receipt: str) -> dict[str, Any]:
-        """Send the current source review and any verified acceptance failure to the assigned implementer."""
+        """Send a source review or a final request_changes receipt to the assigned implementer."""
         return call(tools.correct, workflow_id, review_receipt)
 
     @server.tool()

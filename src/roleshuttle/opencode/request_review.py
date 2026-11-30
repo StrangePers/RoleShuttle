@@ -161,6 +161,14 @@ def rereview_prompt(base, view, *, include_failed_check=True):
             "Determine whether the correction addresses that failure and preserves the passing checks. "
             "Evaluate the repair independently and keep the review concise.\n"
         )
+    previous = view.get("previous_rejection")
+    if previous is not None:
+        evidence["previous_final_review_rejection"] = previous
+        evidence["registered_checks"] = view["registered_checks"]
+        instruction = (instruction.rstrip("\n") +
+                       " The previous final review requested changes. Verify that this candidate addresses it. "
+                       "The registered checks describe the project contract. They run during application; "
+                       "their results are not supplied here.\n")
     return instruction + json.dumps(evidence, ensure_ascii=False, indent=2)
 
 
@@ -207,6 +215,8 @@ def run(directory, session, expected_base=None, expected_diff=None, correction_r
         context = {"correction_receipt": correction_receipt, "source_review": view["source_review"],
                    "source_diff_sha256": digest(view["source_diff"]),
                    "source_findings_sha256": digest(view["source_findings"])}
+        if view.get("previous_rejection"):
+            context["rejected_review"] = view["previous_rejection"]["review_receipt"]
 
     if epoch is not None:
         context["review_epoch"] = epoch

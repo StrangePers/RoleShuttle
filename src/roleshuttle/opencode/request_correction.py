@@ -78,12 +78,13 @@ def patch(before, after):
         return git("diff", "--cached", "--no-renames", "--no-ext-diff", "--no-textconv", tree, "--").decode()
 
 
-def parse_proposal(text, before):
+def parse_proposal(text, before, *, allow_empty=False):
     body = text.strip()
     if body.startswith("```") and body.endswith("```"):
         body = body.split("\n", 1)[1][:-3]
     edits = json.loads(body)
-    if not isinstance(edits, list) or not 1 <= len(edits) <= 64:
+    minimum = 0 if allow_empty else 1
+    if not isinstance(edits, list) or not minimum <= len(edits) <= 64:
         raise ValueError("Expected a bounded list of text edits")
     after = before.copy()
     for edit in edits:
@@ -120,6 +121,45 @@ def source(directory, rid):
     return receipt, project, base, view
 
 
+def rejected_candidate(session, rid):
+    from .apply_approved import confirm
+
+    denied = json.loads(receipt_path("review", rid).read_bytes())
+    if (denied["id"], denied["state"], denied["session"]) != (rid, "completed", session):
+        raise ValueError("The final review must be complete and belong to this session")
+    confirm(denied, "reviewer")
+    decision, findings = review.final_decision(denied["decision_response"])
+    if decision != "request_changes" or denied.get("decision") != decision or findings != denied["review"]:
+        raise ValueError("A final request_changes receipt is required")
+    parent_id = denied["correction_receipt"]
+    parent = json.loads(receipt_path("correction", parent_id).read_bytes())
+    confirm(parent, "implementer")
+    if ((parent["id"], parent["state"], parent["source_review"]) != (parent_id, "completed", denied["source_review"])
+            or any(parent[key] != denied[key] for key in ("session", "project", "project_revision", "base",
+                                                         "diff_sha256", "files"))
+            or review.digest(parent["diff"]) != denied["diff_sha256"]):
+        raise ValueError("The final review and correction refer to different candidates")
+    evidence = {"review_receipt": rid, "correction_receipt": parent_id,
+                "diff_from_original_candidate_to_rejected_candidate": parent["diff"], "review": findings}
+    return denied, evidence
+
+
+def correction_input(directory, session, rid):
+    receipt = json.loads(receipt_path("review", rid).read_bytes())
+    if "correction_receipt" not in receipt:
+        return (*source(directory, rid), None, None)
+    denied, evidence = rejected_candidate(session, rid)
+    _, base, rejected = corrected_view(directory, session, denied["correction_receipt"])
+    if (denied["source_review"] != rejected["source_review"] or denied["snapshot_fingerprint"] != rejected["fingerprint"]
+            or review.digest(review.recorded_rereview_prompt(base, rejected, denied)) != denied["prompt_sha256"]):
+        raise ValueError("The rejected candidate or final review evidence changed")
+    return (*source(directory, denied["source_review"]), evidence, rejected["candidate_contents"])
+
+
+def registered_checks(project):
+    return [{key: item[key] for key in ("id", "title") if key in item} for item in project.get("checks", [])]
+
+
 def corrected_view(directory, session, cid):
     c = json.loads(receipt_path("correction", cid).read_bytes())
     if (c["id"], c["state"], c["session"]) != (cid, "completed", session):
@@ -144,10 +184,17 @@ def corrected_view(directory, session, cid):
     delta = patch(original, candidate)
     if not delta or review.digest(delta) != c["diff_sha256"] or c["source_fingerprint"] != view["fingerprint"]:
         raise ValueError("Correction or reviewed input changed")
+    previous = None
+    if c.get("rejected_review"):
+        denied, previous = rejected_candidate(session, c["rejected_review"])
+        if (denied["source_review"] != old["id"] or evidence_digest(previous) != c["rejection_sha256"]):
+            raise ValueError("Final review rejection evidence changed after correction")
     return project, base, dict(view, diff=delta, files=c["files"],
                                fingerprint=review.digest(view["fingerprint"] + c["diff_sha256"]),
                                source_review=old["id"], source_diff=view["diff"], source_findings=old["review"],
-                               failed_acceptance_receipt=rejection)
+                               failed_acceptance_receipt=rejection, previous_rejection=previous,
+                               candidate_contents=candidate,
+                               registered_checks=registered_checks(project) if previous is not None else [])
 
 
 def failed_acceptance(directory, prior):
@@ -197,13 +244,17 @@ def failed_acceptance(directory, prior):
 
 
 def failed_check_digest(evidence):
+    return evidence_digest(evidence)
+
+
+def evidence_digest(evidence):
     return review.digest(json.dumps(evidence, ensure_ascii=False, sort_keys=True))
 
 
 def run(directory, session, rid):
     if not re.fullmatch(r"[a-zA-Z0-9:._-]{1,200}", session):
         raise ValueError("Invalid OpenCode session ID")
-    prior, project, base, view = source(directory, rid)
+    prior, project, base, view, previous, proposal_base = correction_input(directory, session, rid)
     assigned = model_settings.read_settings()["settings"]["roles"].get("implementer") or {}
     if assigned.get("provider") != "opencode_go" or not assigned.get("model_id"):
         raise ValueError("An assigned OpenCode Go implementer is required")
@@ -220,6 +271,8 @@ def run(directory, session, rid):
         corrected_view(directory, session, key)
         return json.loads(path.read_bytes())
     before = contents(directory, view["files"])
+    if proposal_base is None:
+        proposal_base = before
     prompt = ("Implement the reviewer's requested correction to the current (plus-side) code. "
               "Return ONLY a JSON array of objects with path, old, new. Each old string must match exactly "
               "once in the current file; preserve indentation and line endings. Use only the reviewed paths. "
@@ -234,6 +287,14 @@ def run(directory, session, rid):
                    "and added lines in the Original reviewed diff, omitting the diff's first-column "
                    "markers. Include all reviewer-requested edits in the same JSON array.\n"
                    + json.dumps(rejection, ensure_ascii=False, sort_keys=True))
+    if previous is not None:
+        prompt += ("\n\nA later final review requested changes to the preceding correction. Apply the JSON "
+                   "edits to the rejected candidate (the plus side of the following correction diff). "
+                   "Keep working portions of that candidate and address the latest review; use the original "
+                   "diff and review for context. If no code edit is needed, return an empty JSON array.\n"
+                   + json.dumps(previous, ensure_ascii=False, sort_keys=True)
+                   + "\nRegistered checks (run during application; their results are not supplied): "
+                   + json.dumps(registered_checks(project), ensure_ascii=False))
     desktop = Path(os.environ["ROLESHUTTLE_DESKTOP_DESCRIPTOR"]).with_name("desktop.py")
     os.chdir(desktop.parent)
     launcher = runpy.run_path(str(desktop))
@@ -250,14 +311,15 @@ def run(directory, session, rid):
     target = verify_task_worktree(profile_home(), task, clean=True)
     baseline = contents(target, view["files"])
     stage.authorize()
-    _, live, live_base, observed = source(directory, rid)
+    _, live, live_base, observed, live_rejection, live_proposal = correction_input(directory, session, rid)
     if ((live["revision"], live_base, observed["fingerprint"]) != (project["revision"], base, view["fingerprint"]) or
-            contents(directory, view["files"]) != before or
+            contents(directory, view["files"]) != before or live_rejection != previous or
+            (previous is not None and live_proposal != proposal_base) or
             model_settings.read_settings()["settings"]["roles"].get("implementer") != assigned):
         raise ValueError("Assignment, project or candidate changed before submission")
     advanced_settings.enforce_go(model)
     record = dict(id=key, role="implementer", state="requesting", session=session, project=project["id"],
-                  project_revision=project["revision"], task_id=task["task_id"], source_review=rid, base=base,
+                  project_revision=project["revision"], task_id=task["task_id"], source_review=prior["id"], base=base,
                   source_fingerprint=view["fingerprint"], source_diff_sha256=review.digest(view["diff"]),
                   assigned=assigned, allow_extra_usage=False, provider_useBalance=False, started=review.now(),
                   prompt_sha256=review.digest(prompt), max_output_tokens=max_output_tokens)
@@ -265,6 +327,8 @@ def run(directory, session, rid):
         record["failed_check_receipt"] = rejection["id"]
         record["failed_check_sha256"] = failed_check_digest(rejection)
         record["failed_check_ids"] = [row["id"] for row in rejection["checks"] if row["status"] != "passed"]
+    if previous is not None:
+        record.update(rejected_review=rid, rejection_sha256=evidence_digest(previous))
     with path.open("x", encoding="utf8") as claim:
         json.dump(record, claim)
         claim.flush()
@@ -276,7 +340,7 @@ def run(directory, session, rid):
         if result["status"] != "returned":
             raise ValueError("Incomplete implementer response")
         record["original_response"] = result["result"]
-        after = parse_proposal(result["result"], before)
+        after = parse_proposal(result["result"], proposal_base, allow_empty=previous is not None)
         incremental = patch(before, after)
         cumulative = patch(baseline, after)
         if not incremental or max(len(incremental.encode()), len(cumulative.encode())) > 48000:
@@ -293,8 +357,12 @@ def run(directory, session, rid):
         confirmed = task_snapshot(target, task)
         if not confirmed["reviewable"]:
             raise ValueError("The corrected task worktree is not reviewable")
-        _, current_project, current_base, current_view = source(directory, rid)
-        if (current_project["revision"], current_base, current_view["fingerprint"]) != (project["revision"], base, view["fingerprint"]):
+        _, current_project, current_base, current_view, current_rejection, current_proposal = correction_input(
+            directory, session, rid
+        )
+        if ((current_project["revision"], current_base, current_view["fingerprint"]) !=
+                (project["revision"], base, view["fingerprint"]) or current_rejection != previous
+                or (previous is not None and current_proposal != proposal_base)):
             raise ValueError("Reviewed source changed during correction")
         record["worktree_fingerprint"] = confirmed["fingerprint"]
         record.update(state="completed", finished=review.now(), files=[k for k in before if before[k]!=after[k]],

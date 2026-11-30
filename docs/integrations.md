@@ -376,6 +376,11 @@ current checkout in the same workflow. Pass that new review's receipt ID to
 `roleshuttle_request_correction`. RoleShuttle attaches the verified check failure
 to the correction and final review.
 
+When the final reviewer returns `request_changes`, pass that final review
+receipt to `roleshuttle_request_correction` in the same workflow. The implementer
+receives the rejected candidate and the latest findings. Review the resulting
+correction in the same workflow and apply it using the new approval receipt.
+
 The Windows candidate was discovered by the installed Codex app server and Qwen
 Code. A separate test ran the complete refusal and recovery cycle over stdio on
 the installed wheel with an offline provider fixture, including replay from a
