@@ -350,11 +350,49 @@ the implementer and reviewer assignments in the bound private RoleShuttle profil
 This workflow uses the existing guarded OpenCode Go backend for those two roles
 and requires subscription-only billing with Extra Usage off.
 
+Interactive clients can ask for approval when an MCP tool is called. For a
+headless run, authorize the four named RoleShuttle tools in the test client's
+permission configuration. Qwen Code 1.0.0-preview.2 accepted these as
+`mcp__roleshuttle__<tool-name>` entries in its allowlist. Codex 0.166.0 accepted
+`default_tools_approval_mode = "approve"` on the dedicated
+`[mcp_servers.roleshuttle]` entry in an isolated test profile. This setting covers
+every tool on that server. Use it only for a server and checkout you authorize.
+
+With a custom Responses provider, the provider also has to expose Codex's MCP
+tools to the model and return each call with its original `namespace`. oMLX
+0.8.3 was verified with Codex 0.166.0 and local GLM 5.3 Flash over an existing SSH
+forward. Set the Codex model provider's `base_url` to the forwarded oMLX `/v1`
+endpoint and use `wire_api = "responses"`.
+[oMLX namespace support](https://github.com/jundot/omlx/pull/3664)
+
 `roleshuttle_begin_workflow` allocates an ID without sending anything to a model.
 Pass that ID to review, correction and apply. Keep it with the receipts when
 switching clients or reconnecting. If an operation times out, resume with the
 same workflow and inputs so the existing receipt and its retry guards still
 apply. The server refuses receipts from another workflow.
+
+When a registered check rejects application, request a new review of the
+current checkout in the same workflow. Pass that new review's receipt ID to
+`roleshuttle_request_correction`. RoleShuttle attaches the verified check failure
+to the correction and final review.
+
+When the final reviewer returns `request_changes`, pass that final review
+receipt to `roleshuttle_request_correction` in the same workflow. The implementer
+receives the rejected candidate and the latest findings. Review the resulting
+correction in the same workflow and apply it using the new approval receipt.
+
+For a trusted candidate that the operator authorizes for local testing, run
+`python -I -m roleshuttle.opencode.preapply_checks <checkout> <workflow-id> <correction-id>`.
+Pass the resulting ID as `check_receipt` to the MCP final review or as
+`--check-receipt` to `roleshuttle.opencode.request_review`. The reviewer receives
+the registered check results for that exact candidate. Application still
+requires independent approval and reruns the registered checks.
+
+In the Windows OpenCode plugin, an operator can explicitly set
+`allow_candidate_checks: true` in the trusted desktop descriptor to let the
+client call `roleshuttle_check_candidate`. Use this setting for check commands
+and candidate code the operator authorizes to execute on that machine. The
+tool returns the receipt ID to pass to `roleshuttle_request_review`.
 
 The Windows candidate was discovered by the installed Codex app server and Qwen
 Code. A separate test ran the complete refusal and recovery cycle over stdio on
