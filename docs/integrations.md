@@ -384,8 +384,10 @@ correction in the same workflow and apply it using the new approval receipt.
 For a trusted candidate that the operator authorizes for local testing, run
 `python -I -m roleshuttle.opencode.preapply_checks <checkout> <workflow-id> <correction-id>`.
 Pass the resulting ID as `check_receipt` to the MCP final review or as
-`--check-receipt` to `roleshuttle.opencode.request_review`. The reviewer receives
-the registered check results for that exact candidate. Application still
+`--check-receipt` to `roleshuttle.opencode.request_review`. A receipt from
+another workflow is rejected. A receipt from another candidate within the same
+workflow is rejected even when its checks passed. The reviewer receives the registered
+check results for that exact candidate. Application still
 requires independent approval and reruns the registered checks.
 
 In the Windows OpenCode plugin, an operator can explicitly set
