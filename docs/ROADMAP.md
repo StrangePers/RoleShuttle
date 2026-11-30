@@ -27,3 +27,5 @@ The `0.1.0a19+mcp.2` candidate closes the receipt mismatch after a final `reques
 The live orders cycle passed an operator-issued successful check receipt into final review. The reviewer approved that exact candidate and RoleShuttle reran its checks before applying the matching diff. All three Go receipts recorded zero balance cost.
 
 The Windows wheel 0.1.0a19+mcp.3 passed a fresh T3 Code and OpenCode run on the public orders fixture. GLM obtained the candidate check receipt, supplied it to final Kimi review, and applied the approved diff. Three provider receipts confirmed zero balance cost; the export check passed in the destination.
+
+1 December 2026. The release wheel `0.1.0a19+mcp.3` built from main `7902c0d` passed offline installation and demo on a disposable Windows 11 VM. Switching the OpenCode adapter to the new runtime and rolling back passed from both `0.1.0a18` and `0.1.0a19`. Both rollbacks restored the plugin and runtime locator byte-for-byte, and the seeded receipt stayed readable and byte-identical.
