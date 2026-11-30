@@ -125,6 +125,13 @@ def corrected_view(directory, session, cid):
     if (c["id"], c["state"], c["session"]) != (cid, "completed", session):
         raise ValueError("Correction receipt must be complete and belong to this session")
     old, project, base, view = source(directory, c["source_review"])
+    rejection = failed_acceptance(directory, old)
+    failure = rejection or {}
+    ids = [row["id"] for row in failure.get("checks", []) if row["status"] != "passed"]
+    if (c.get("failed_check_receipt"), c.get("failed_check_ids", [])) != (failure.get("id"), ids):
+        raise ValueError("Failed check receipt does not match the correction")
+    if "failed_check_sha256" in c and (rejection is None or c["failed_check_sha256"] != failed_check_digest(rejection)):
+        raise ValueError("Failed check evidence changed after correction")
     task = show_task(c["task_id"])
     if (task["contract"]["project_id"], task["contract"]["base_revision"]) != (project["id"], base):
         raise ValueError("Invalid native correction task")
@@ -139,7 +146,8 @@ def corrected_view(directory, session, cid):
         raise ValueError("Correction or reviewed input changed")
     return project, base, dict(view, diff=delta, files=c["files"],
                                fingerprint=review.digest(view["fingerprint"] + c["diff_sha256"]),
-                               source_review=old["id"], source_diff=view["diff"], source_findings=old["review"])
+                               source_review=old["id"], source_diff=view["diff"], source_findings=old["review"],
+                               failed_acceptance_receipt=rejection)
 
 
 def failed_acceptance(directory, prior):
@@ -186,6 +194,10 @@ def failed_acceptance(directory, prior):
             row["diagnostic"] = {key: diagnostic[key] for key in
                                  ("file", "line", "exception", "operator", "operand_types") if key in diagnostic}
     return evidence
+
+
+def failed_check_digest(evidence):
+    return review.digest(json.dumps(evidence, ensure_ascii=False, sort_keys=True))
 
 
 def run(directory, session, rid):
@@ -251,6 +263,7 @@ def run(directory, session, rid):
                   prompt_sha256=review.digest(prompt), max_output_tokens=max_output_tokens)
     if rejection is not None:
         record["failed_check_receipt"] = rejection["id"]
+        record["failed_check_sha256"] = failed_check_digest(rejection)
         record["failed_check_ids"] = [row["id"] for row in rejection["checks"] if row["status"] != "passed"]
     with path.open("x", encoding="utf8") as claim:
         json.dump(record, claim)

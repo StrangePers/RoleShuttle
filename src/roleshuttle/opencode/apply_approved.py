@@ -100,7 +100,7 @@ def apply(directory, session, identity):
         except review.SourceMismatch as error:
             reject_changed_source(str(error))
         require(view["fingerprint"] == final["snapshot_fingerprint"] and view["diff"] == change["diff"]
-                and review.digest(review.rereview_prompt(final["base"], view)) == final["prompt_sha256"],
+                and review.digest(review.recorded_rereview_prompt(final["base"], view, final)) == final["prompt_sha256"],
                 "Candidate or approved prompt changed")
         after = correction.parse_proposal(change["original_response"], current)
         require(correction.patch(current, after) == change["diff"], "Preimage does not yield the approved patch")
