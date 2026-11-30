@@ -90,3 +90,15 @@ class WorkflowToolsTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "same workflow"):
                 self.tools.review(self.workflow)
         run.assert_called_once()
+
+    def test_followup_is_bound_to_the_final_rejection_receipt(self):
+        denial = self.receipt("reviewer", decision="request_changes", correction_receipt="b" * 64)
+        self.save_receipt("review", denial)
+        followup = self.receipt("implementer", source_review="e" * 64, rejected_review=denial["id"])
+        with patch("roleshuttle.mcp_tools.subprocess.run", side_effect=[
+            self.response(followup), self.response({**followup, "rejected_review": "f" * 64}),
+        ]):
+            result = self.tools.correct(self.workflow, denial["id"])
+            self.assertEqual(result["rejected_review"], denial["id"])
+            with self.assertRaisesRegex(ValueError, "Unverified"):
+                self.tools.correct(self.workflow, denial["id"])

@@ -157,7 +157,7 @@ def correction_input(directory, session, rid):
 
 
 def registered_checks(project):
-    return [{key: item[key] for key in ("id", "title") if key in item} for item in project.get("checks", [])]
+    return [item["id"] for item in project.get("checks", [])]
 
 
 def corrected_view(directory, session, cid):

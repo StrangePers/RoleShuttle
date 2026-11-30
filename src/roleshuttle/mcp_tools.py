@@ -73,13 +73,16 @@ class WorkflowTools:
             raise ValueError("Receipt belongs to a different workflow")
         if record.get("state") != "completed":
             raise ValueError("A completed receipt is required")
+        return record
 
     def _call(self, operation, workflow, identity):
         if not isinstance(workflow, str) or not re.fullmatch(self.workflow_prefix + r"[0-9a-f]{32}", workflow):
             raise ValueError("Use the workflow ID for this workspace and private profile")
         module, role, category, reference = _OPERATIONS[operation]
         if identity is not None or operation != "review":
-            self._validate_reference(workflow, category, identity)
+            requested = self._validate_reference(workflow, category, identity)
+            if operation == "correction" and "correction_receipt" in requested:
+                reference = "rejected_review"
         command = [str(self.python), "-I", "-B", "-m", "roleshuttle.opencode." + module,
                    str(self.workspace), workflow]
         if identity is not None:

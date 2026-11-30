@@ -45,7 +45,7 @@ async function invoke(kind, directory, sessionID, receiptID, signal) {
         r.allow_extra_usage !== false || r.provider_useBalance !== false || r.usage?.balance_cost !== 0 ||
         !["go","go-plus","go-teams"].includes(r.usage.billing_source) || r.finish_reason !== "stop" ||
         r.role !== (kind === "review" ? "reviewer" : "implementer") ||
-        (kind === "correction" && r.source_review !== receiptID) ||
+        (kind === "correction" && (r.rejected_review ?? r.source_review) !== receiptID) ||
         (kind === "review" && receiptID && r.correction_receipt !== receiptID)) throw new Error("Unverified RoleShuttle receipt");
     return r;
   } catch (error) {
@@ -68,8 +68,8 @@ export default {
       });
       editor.add({
         name: "roleshuttle_request_correction",
-        description: "Send a current source review to the assigned implementer. If the review links a failed acceptance check, the tool attaches the verified failure receipt and failed test IDs. Returns the corrected diff and its receipt for independent review. The candidate stays in a separate worktree.",
-        input: {type: "object", properties: {review_receipt: {...receiptID, description: "ID of the source review receipt"}}, required: ["review_receipt"], additionalProperties: false},
+        description: "Send a current source review or a final request_changes receipt to the assigned implementer. The tool attaches any linked acceptance failure and returns the corrected diff and its receipt for independent review. The candidate stays in a separate worktree.",
+        input: {type: "object", properties: {review_receipt: {...receiptID, description: "ID of the source review or final request_changes receipt"}}, required: ["review_receipt"], additionalProperties: false},
         options: {codemode: false},
         async execute({review_receipt}, context) {
           const session = await ctx.session.get({sessionID: context.sessionID});
