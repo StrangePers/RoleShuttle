@@ -12,4 +12,6 @@
 
 ## Client integrations
 
-30 November 2026. Codex and Qwen Code can discover the same local RoleShuttle MCP server. It binds the registered checkout and profile and reuses the guarded review, correction and application flow. The installed candidate passed an offline stdio recovery cycle. Next acceptance uses real model-driven calls in each client. See [client configuration](integrations.md#roleshuttle-mcp-for-codex-qwen-code-and-other-clients).
+30 November 2026. The installed `0.1.0a19+mcp.1` wheel passed a separate live Windows cycle in Codex 0.166.0 and Qwen Code 1.0.0-preview.2. Local GLM found the RoleShuttle tools and drove review, correction, a None check refusal, recovery and exact application in one fresh session per client. Both runs forwarded the verified check receipt to the assigned implementer and final reviewer, produced a patch that matched the approval digest and passed independent destination checks. Each run generated six verified zero-balance OpenCode Go receipts for the assigned Kimi models.
+
+Qwen Code used the OpenAI-compatible Chat Completions route. Codex used an isolated Responses bridge to expose MCP namespaces as callable tools. Direct Codex-to-oMLX compatibility remains open. See [client configuration](integrations.md#roleshuttle-mcp-for-codex-qwen-code-and-other-clients) for model selection and tool authorization.

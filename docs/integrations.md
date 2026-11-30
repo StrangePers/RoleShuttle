@@ -350,6 +350,20 @@ the implementer and reviewer assignments in the bound private RoleShuttle profil
 This workflow uses the existing guarded OpenCode Go backend for those two roles
 and requires subscription-only billing with Extra Usage off.
 
+Interactive clients can ask for approval when an MCP tool is called. For a
+headless run, authorize the four named RoleShuttle tools in the test client's
+permission configuration. Qwen Code 1.0.0-preview.2 accepted these as
+`mcp__roleshuttle__<tool-name>` entries in its allowlist. Codex 0.166.0 accepted
+`default_tools_approval_mode = "approve"` on the dedicated
+`[mcp_servers.roleshuttle]` entry in an isolated test profile. This setting covers
+every tool on that server. Use it only for a server and checkout you authorize.
+
+With a custom Responses provider, the provider also has to expose Codex's MCP
+tools to the model. In the direct local oMLX check, Codex grouped the four tools
+under a `namespace` and oMLX did not expose them as callable functions. A temporary
+loopback bridge flattened those tools and restored their namespaces in the return
+events for the Codex acceptance test. RoleShuttle does not ship that bridge.
+
 `roleshuttle_begin_workflow` allocates an ID without sending anything to a model.
 Pass that ID to review, correction and apply. Keep it with the receipts when
 switching clients or reconnecting. If an operation times out, resume with the
