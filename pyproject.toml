@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "roleshuttle"
-version = "0.1.0a17"
+version = "0.1.0a19+mcp.1"
 license = "MIT"
 license-files = ["LICENSE"]
 description = "Local controller tools for delegating and reviewing coding tasks"
@@ -12,15 +12,21 @@ readme = "README.md"
 requires-python = ">=3.11"
 dependencies = []
 
+[project.optional-dependencies]
+mcp = ["mcp>=2,<3"]
+
 [project.scripts]
 roleshuttle = "roleshuttle.cli:main"
+roleshuttle-mcp = "roleshuttle.mcp_tools:main"
+roleshuttle-install-opencode = "roleshuttle.opencode.install:main"
 
 [tool.setuptools]
 include-package-data = false
 
 [tool.setuptools.packages.find]
 where = ["src"]
-include = ["roleshuttle"]
+include = ["roleshuttle", "roleshuttle.opencode"]
 
 [tool.setuptools.package-data]
+"roleshuttle.opencode" = ["*.js"]
 roleshuttle = ["windows/*.ps1", "windows/*.py", "demo.html", "SKILL.md", "presets.json", "settings.html", "settings.js", "r28_codex_shim.js", "r28_codex_shim.cmd"]
