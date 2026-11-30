@@ -151,8 +151,42 @@ def import_console(config, source_revision, target_revision):
     return save_settings(settings, target_revision)
 
 
+def read_presets():
+    return json.loads(files("roleshuttle").joinpath("presets.json").read_text(encoding="utf-8"))
+
+
+def preset_fallbacks():
+    presets = read_presets()
+    return {
+        name: {group: {key: [{"provider": provider, "model_id": row["model"],
+                              **({"effort": row["effort"]} if provider == "codex" else {})}
+                             for row in rows]
+                       for key, rows in raw.items()}
+               for group, raw in preset["fallbacks"].items()}
+        for name, provider in (("codex", "codex"), ("opencode-go", "opencode_go"))
+        for preset in [presets[name]]
+    }
+
+
+def effective_fallbacks(group, name, primary, overrides):
+    explicit = overrides[group].get(name)
+    if explicit is not None:
+        return explicit
+    if not primary:
+        return []
+    preset = {"codex": "codex", "opencode_go": "opencode-go"}.get(primary["provider"])
+    template = preset_assignments().get(preset, {})
+    expected = template.get(group, {}).get(name)
+    if group == "lanes" and expected is None:
+        role = {"architecture": "architect", "critical": "reviewer"}.get(name)
+        expected = template.get("roles", {}).get(role)
+    if expected is None or primary["model_id"] != expected["model_id"]:
+        return []
+    return preset_fallbacks().get(preset, {}).get(group, {}).get(name, [])
+
+
 def preset_assignments():
-    presets = json.loads(files("roleshuttle").joinpath("presets.json").read_text(encoding="utf-8"))
+    presets = read_presets()
     return {
         name: {section: {key: {"provider": provider, "model_id": item["model"],
                               **({"effort": item["effort"]} if provider == "codex" else {})}

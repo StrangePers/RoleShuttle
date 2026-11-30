@@ -253,7 +253,13 @@ class GoStage:
         if self.request(STATUS).get("useBalance") is not False:
             raise ValueError("OpenCode Go Extra Usage must be confirmed off for the executor credential")
 
+        self.quota_windows = [
+            {"used_percent": usage[name]["percent"], "resets_at": usage[name]["resetsAt"],
+             "window_minutes": {"rolling": 300, "weekly": 10080}.get(name)}
+            for name in ("rolling", "weekly", "monthly") if usage[name].get("resetsAt")
+        ]
         self.authorized_at = time.monotonic()
+        return max(usage[name]["percent"] for name in ("rolling", "weekly", "monthly"))
 
     def stream_request(self, body, session, model, on_active, cancel_requested, *, on_request=None):
         target=urlsplit(COMPLETIONS)
