@@ -33,8 +33,20 @@ def install(desktop, config_dir):
         raise ValueError("Run the installer with the Python interpreter named in desktop.json")
     plugin = config_dir / "plugins" / "roleshuttle-review.js"
     payload = files(__package__).joinpath(plugin.name).read_bytes()
-    write_file(config_dir / "roleshuttle-review.runtime.json", json.dumps({"desktop": str(desktop)}).encode("utf8"))
-    write_file(plugin, payload)
+    locator = config_dir / "roleshuttle-review.runtime.json"
+    try:
+        previous = locator.read_bytes()
+    except FileNotFoundError:
+        previous = None
+    write_file(locator, json.dumps({"desktop": str(desktop)}).encode("utf8"))
+    try:
+        write_file(plugin, payload)
+    except OSError:
+        if previous is None:
+            locator.unlink()
+        else:
+            write_file(locator, previous)
+        raise
     return plugin
 
 
