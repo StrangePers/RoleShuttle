@@ -51,8 +51,23 @@ class FallbackRoutingTests(unittest.TestCase):
 
         route, _, _ = launch_routing.choose(self.plan(mode="recommended"), self.project, observe,
                                            recommended=True, pressure=lambda row, usage: (usage, usage))
-        self.assertEqual(route["model"], "kimi-k2.7-code")
-        self.assertEqual(checked, ["gpt-6.2-sol", "kimi-k2.7-code"])
+        self.assertEqual(route["model"], "glm-5.3-flash")
+        self.assertEqual(checked, ["gpt-6.2-sol", "glm-5.3-flash"])
+
+    def test_recommended_medium_uses_deepseek_when_glm_is_unavailable(self):
+        routes = self.plan(mode="recommended")
+
+        def observe(route):
+            if route["model"] != "deepseek-v4.1-flash":
+                raise ValueError("model unavailable")
+            return 20
+
+        go = [row["model"] for row in routes if row["provider"] == "opencode_go"]
+        self.assertEqual(go[:2], ["glm-5.3-flash", "deepseek-v4.1-flash"])
+        route, _, _ = launch_routing.choose(routes, self.project, observe, recommended=True,
+                                           pressure=lambda row, usage: (usage, usage))
+        self.assertEqual(route["model"], "deepseek-v4.1-flash")
+        self.assertFalse(launch_routing.quality_ok(route, "critical", mode="recommended"))
 
     def test_critical_floor_and_explicit_override(self):
         self.settings["fallbacks"]["lanes"]["critical"] = [{"provider": "codex",

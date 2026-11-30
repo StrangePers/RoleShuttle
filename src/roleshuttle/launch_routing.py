@@ -20,6 +20,8 @@ def routing_role(category):
 def quality_ok(row, category, *, mode):
     if category == "bounded" or (category == "medium" and mode != "recommended"):
         return True
+    if category == "medium" and row["provider"] == "opencode_go" and row["model"] == "deepseek-v4.1-flash":
+        return True
     tiers = {"codex": CODEX_TIERS, "opencode_go": GO_TIERS}.get(row["provider"], {})
     return tiers.get(row["model"], 0) >= FLOORS[routing_role(category)]
 

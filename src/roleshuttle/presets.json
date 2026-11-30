@@ -90,7 +90,7 @@
         "model": "deepseek-v4.1-flash"
       },
       "implementer": {
-        "model": "kimi-k2.7-code"
+        "model": "glm-5.3-flash"
       },
       "specialist": {
         "model": "deepseek-v4-pro"
@@ -124,7 +124,7 @@
         ],
         "implementer": [
           {
-            "model": "deepseek-v4-pro"
+            "model": "deepseek-v4.1-flash"
           }
         ],
         "specialist": [
