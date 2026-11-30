@@ -388,6 +388,12 @@ Pass the resulting ID as `check_receipt` to the MCP final review or as
 the registered check results for that exact candidate. Application still
 requires independent approval and reruns the registered checks.
 
+In the Windows OpenCode plugin, an operator can explicitly set
+`allow_candidate_checks: true` in the trusted desktop descriptor to let the
+client call `roleshuttle_check_candidate`. Use this setting for check commands
+and candidate code the operator authorizes to execute on that machine. The
+tool returns the receipt ID to pass to `roleshuttle_request_review`.
+
 The Windows candidate was discovered by the installed Codex app server and Qwen
 Code. A separate test ran the complete refusal and recovery cycle over stdio on
 the installed wheel with an offline provider fixture, including replay from a
