@@ -6,6 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Thread
 from urllib.request import Request, urlopen
+from zipfile import ZipFile
 
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
@@ -13,6 +14,13 @@ from roleshuttle import native_opencode_free
 from roleshuttle.local_tasks import database
 from roleshuttle.review_pilot import pilot_report
 from roleshuttle.settings_server import SettingsServer
+
+source, wheel = map(Path, sys.argv[1:])
+with ZipFile(wheel) as archive:
+    files = [name for name in archive.namelist() if name.startswith("roleshuttle/")]
+    assert all("roleshuttle/" + name in files for name in (
+        "task_mcp.py", "review_pilot.py", "native_opencode_free.py"))
+    assert all(archive.read(name) == (source / "src" / name).read_bytes() for name in files)
 
 task = "a" * 32
 assert version("roleshuttle") == "0.1.0a19+mcp.3.desktop.2"
