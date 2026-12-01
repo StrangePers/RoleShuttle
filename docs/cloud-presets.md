@@ -126,6 +126,12 @@ model in the same workflow receipt. Final application verifies the fallback
 receipt, configured reviewer authorization, independent review, diff and check
 evidence.
 
+The task-scoped MCP summary includes a `fallback` object after a confirmed Go
+switch reaches a patch proposal or another question. Its fields are
+`from_model`, `to_model` and `reason`. The summary verifies the linked prior
+operation and both subscription receipts. Provider response IDs and raw
+receipts stay in the private task record.
+
 **Free only** supports bounded and medium tasks. It tries the approved local
 Mac route and up to three exact, zero-price OpenRouter models, admitted from
 the current catalogue. OpenRouter uses a dedicated key for a workspace with

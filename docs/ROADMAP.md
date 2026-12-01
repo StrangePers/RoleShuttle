@@ -143,3 +143,30 @@ passed. Reopening the launch returned the saved result. The working settings,
 task history and listener were unchanged during the isolated model check.
 The archived verification record is `installed-go-smoke.json` in the local
 deployment directory.
+
+#### RS-07 real task in restored native chat
+
+1 December 2026. Task `73fedf76` used the installed RoleShuttle and the working
+Go routing settings to expose confirmed fallback in task-scoped MCP. The
+isolated checkout used production source and a scoped regression test.
+Orca restored the native OpenCode chat `084d3408…` with the same session ID.
+The chat verified the original pending operation and sent its answer once.
+A deliberate 32-token cap yielded a verified GLM-5.3 Flash `length` receipt.
+DeepSeek V4.1 Flash continued on Go Plus at zero balance cost and asked for
+the exact receipt structure.
+
+On that follow-up, DeepSeek reached its output limit and RoleShuttle attempted
+the next configured Go model, Kimi K3.1 Pro. Its result remained unverified.
+The read-only lookup returned 404. No attempt was repeated and no model
+patch was applied. A smaller documentation run found that its native
+OpenCode session did not discover the scoped MCP server. The corrected
+configuration preflight still reported no configured servers, so the next
+launch was stopped before sending it a model request.
+
+The controller implemented the scoped MCP summary in `075241b`. The public
+object contains the two model names and the reason. Stdio regression tests
+cover both a returned patch and a pending follow-up question, mismatched
+receipts, a same-model retry and nonzero balance cost. The existing desktop
+still uses the fallback deployment. Next verify native MCP discovery on a
+fresh real workspace before sending work and run the final review/check/apply
+cycle with the exact fallback receipt.
