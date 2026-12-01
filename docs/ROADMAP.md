@@ -245,3 +245,20 @@ six-file diff with fingerprint `77db0d0c…`, returned `review_card_opened`, and
 Chrome displayed that task and its passing checks. This observed startup race
 makes a successful read-only `task_status` a useful readiness check before
 review or decisions. The verification did not submit an acceptance decision.
+
+The checkout-scoped readiness plugin is deployed in local wheel
+`0.1.0a19+mcp.3.desktop.2.gofallback.1.rs07.3` from `62e4281`. It runs before
+normal prompt admission, checks the actual private OpenCode tool registry and
+calls the task's read-only status tool under the session's permissions. The
+context hook uses the exact message ID and the current plugin instance.
+OpenCode 2.4.2 omits stored admission metadata from that hook. This was
+reproduced on `rs07.2` and corrected before the final rollout.
+
+The installed wheel passed registered check `cc76a1b4…` on the six-file test
+task `0d84cc2a`. After Orca restored the same tab, a new private OpenCode
+process recorded `ready`, the same native session and the same task revision.
+The first ordinary prompt then read the exact diff and opened the review card
+when native confirmation failed. The readiness probe used no separate model
+turn. The working listener preserved 104 tasks, Go settings, seven database
+hashes and the pending operation on `dc393e1a…`. Independent RoleShuttle
+review `rs-940d77b2…` used Kimi K3.1 Pro on Go Plus at zero balance cost.
