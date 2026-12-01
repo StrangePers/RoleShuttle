@@ -353,3 +353,22 @@ digest and returned artifact digests through verification. Use the same
 request UUID to reconcile a lost submission response. Admission refusal
 and verified cancellation must leave the attempt unapplied. Exercise those
 cases with a disposable checkout before attaching an admitted executor.
+
+The local BenchFlock checkout at `cac1678` passed 100 tests across the
+request journal, reconciliation, cancellation control, cancellation API
+and build admission policy. In particular, a lost response reconciles
+the original UUID and a lost cancel response is verified by GET without
+a second cancellation POST. The RoleShuttle checkout passed the three
+selected checks for exact acceptance, fresh checks after revision, and
+refusal after a failed or mutating check. These are component results.
+
+RoleShuttle review `rs-1057076205c045eca5c530edb1906038` used Kimi K3.1 Pro
+on Go Plus at zero balance cost. The next offline integration fixture
+must use one task, attempt, request UUID, job ID and pinned base throughout.
+It needs a successful digest-verified control and must independently vary
+each binding field, the diff and artifact digests, and the registered
+check receipt. Replaying the same terminal evidence must be idempotent.
+Pending reconciliation, admission refusal, cancellation, and a late
+success following cancellation each leave the destination tree unchanged.
+Keep the lost-response case at one submission POST and reconcile only
+the original UUID. Join these checks before a disposable executor run.
