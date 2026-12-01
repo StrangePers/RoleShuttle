@@ -321,6 +321,14 @@ existing configuration. Keep it running through chat restoration. Stop it with
 Ctrl+C or let the watch window end to remove its temporary file. Global
 configuration stays unchanged.
 
+The watcher also loads a checkout-scoped readiness plugin. On prompt admission
+it waits for the task's status and diff tools inside the private OpenCode
+server, then reads that task's status under the session's permissions. The
+probe retries only the read-only status call within 15 seconds and records the
+result on the admitted message. It runs before the first normal request in a
+restored chat and uses no extra model turn. If readiness cannot be confirmed,
+the scoped RoleShuttle tools are withheld for that turn.
+
 For OpenCode's shared background server, omit `--orca-project-config`. The
 command checks that exact checkout's runtime catalog, restores a missing
 registration and removes its own entry on exit.

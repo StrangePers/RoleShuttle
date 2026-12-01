@@ -1,6 +1,7 @@
 """Keep one task's stdio MCP registration available in a local OpenCode V2 checkout."""
 import argparse
 from contextlib import contextmanager, nullcontext, suppress
+from importlib.resources import files
 import json
 from pathlib import Path
 import subprocess
@@ -47,29 +48,44 @@ def _bound_task(descriptor, task_id, checkout):
 
 
 @contextmanager
-def _orca_config(checkout, name, config):
-    folder = checkout / ".opencode"
+def _managed_directory(folder):
     if folder.resolve() != folder:
         raise ValueError("The Orca MCP configuration directory must stay in the checkout")
-    created_folder = not folder.exists()
+    created = not folder.exists()
     folder.mkdir(exist_ok=True)
-    path = folder / "opencode.jsonc"
-    payload = (json.dumps({"mcp": {"servers": {name: config}}}, indent=2) + "\n").encode("utf-8")
     try:
-        if path.is_symlink() or (path.exists() and path.read_bytes() != payload):
-            raise ValueError("The checkout already has an OpenCode configuration at .opencode/opencode.jsonc")
-        if not path.exists():
-            with path.open("xb") as output:
-                output.write(payload)
-        try:
-            yield
-        finally:
-            if path.is_file() and not path.is_symlink() and path.read_bytes() == payload:
-                path.unlink()
+        yield
     finally:
-        if created_folder:
+        if created:
             with suppress(OSError):
                 folder.rmdir()
+
+
+@contextmanager
+def _managed_file(path, payload):
+    if path.is_symlink() or (path.exists() and path.read_bytes() != payload):
+        raise ValueError(f"The checkout already has an OpenCode configuration at {path.name}")
+    if not path.exists():
+        with path.open("xb") as output:
+            output.write(payload)
+    try:
+        yield
+    finally:
+        if path.is_file() and not path.is_symlink() and path.read_bytes() == payload:
+            path.unlink()
+
+
+@contextmanager
+def _orca_config(checkout, name, config):
+    folder = checkout / ".opencode"
+    plugins = folder / "plugins"
+    payload = (json.dumps({"mcp": {"servers": {name: config}}}, indent=2) + "\n").encode("utf-8")
+    binding = json.dumps({"taskId": name.removeprefix("rs_task_"), "checkout": str(checkout)})
+    source = files("roleshuttle").joinpath("opencode-mcp-readiness.mjs").read_bytes()
+    plugin = source + f"\nexport default createReadinessPlugin({binding});\n".encode("utf-8")
+    with _managed_directory(folder), _managed_file(folder / "opencode.jsonc", payload):
+        with _managed_directory(plugins), _managed_file(plugins / "roleshuttle-mcp-readiness.js", plugin):
+            yield
 
 
 def watch(descriptor, task_id, checkout, *, seconds, orca_project_config=False):

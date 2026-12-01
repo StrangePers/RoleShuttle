@@ -105,9 +105,11 @@ class TaskMCPRecoveryTests(unittest.TestCase):
 
     def test_orca_checkout_configuration_survives_until_watch_exit(self):
         path = self.checkout / ".opencode" / "opencode.jsonc"
+        plugin = path.parent / "plugins" / "roleshuttle-mcp-readiness.js"
         config = {"type": "local", "protocol": "2026-07-28", "command": [sys.executable]}
         with self.recovery._orca_config(self.checkout, self.name, config):
             self.assertEqual(json.loads(path.read_bytes()), {"mcp": {"servers": {self.name: config}}})
+            self.assertIn('export default createReadinessPlugin({"taskId": "' + self.task, plugin.read_text(encoding="utf-8"))
         self.assertFalse(path.parent.exists())
 
     def test_preserves_existing_orca_checkout_configuration(self):
