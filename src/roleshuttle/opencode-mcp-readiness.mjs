@@ -87,6 +87,7 @@ export function createReadinessPlugin({ taskId, checkout, timeoutMs = 15000, int
     async setup(ctx) {
       if (relative(await realpath(checkout), await realpath(ctx.location.directory)) !== "") return;
       const generation = randomUUID();
+      const probes = new Map();
       await ctx.session.hook("prompt", async event => {
         const controller = new AbortController();
         const { signal } = controller;
@@ -102,14 +103,18 @@ export function createReadinessPlugin({ taskId, checkout, timeoutMs = 15000, int
         } finally {
           clearTimeout(deadline);
         }
-        event.metadata = { ...event.metadata, [KEY]: {
+        const receipt = {
           ...probe, task_id: taskId, session_id: event.sessionID, server_pid: process.pid, generation,
-        } };
+        };
+        event.metadata = { ...event.metadata, [KEY]: receipt };
+        // The model-facing context keeps message IDs but may omit stored metadata.
+        probes.set(event.messageID, receipt);
+        if (probes.size > 64) probes.delete(probes.keys().next().value);
       });
 
       await ctx.session.hook("context", event => {
-        const prompt = event.messages.findLast(message => message.type === "user");
-        const probe = prompt?.metadata?.[KEY];
+        const prompt = event.messages.findLast(message => message.role === "user");
+        const probe = probes.get(prompt?.id);
         const sameTask = probe?.task_id === taskId && probe.session_id === event.sessionID;
         if (sameTask && probe.state === "ready" && probe.generation === generation) return;
         const names = Object.keys(event.tools).filter(name => name.startsWith(prefix));

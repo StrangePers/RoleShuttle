@@ -29,7 +29,7 @@ async function fixture({ list, authorize, sessionDirectory = dir, timeoutMs = 10
   const modelContext = {
     sessionID: prompt.sessionID,
     tools: { [toolId]: {}, ["rs_task_" + task + "_request_acceptance"]: {}, unrelated: {} },
-    get messages() { return [{ type: "user", metadata: prompt.metadata }]; },
+    messages: [{ role: "user", id: prompt.messageID }],
     system: [],
   };
   return { hooks, prompt, modelContext };
@@ -115,11 +115,21 @@ test("a status for another task fails immediately without retry", async () => {
 });
 
 test("a receipt from an earlier plugin instance cannot enable current tools", async () => {
+  const old = await fixture({
+    list: async () => [{ id: toolId, execute: () => statusResult() }],
+  });
+  await old.hooks.get("prompt")(old.prompt);
+  const refreshed = await fixture({ list: async () => [] });
+  refreshed.hooks.get("context")(old.modelContext);
+  assert.deepEqual(Object.keys(old.modelContext.tools), ["unrelated"]);
+});
+
+test("the exact admitted message determines readiness within the same session", async () => {
   const { hooks, prompt, modelContext } = await fixture({
     list: async () => [{ id: toolId, execute: () => statusResult() }],
   });
   await hooks.get("prompt")(prompt);
-  prompt.metadata[metadataKey].generation = "previous-instance";
+  modelContext.messages.push({ role: "user", id: "msg_other" });
   hooks.get("context")(modelContext);
   assert.deepEqual(Object.keys(modelContext.tools), ["unrelated"]);
 });
