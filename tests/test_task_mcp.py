@@ -21,6 +21,14 @@ class TaskMCPTests(unittest.TestCase):
 
         task = "a" * 32
         fingerprint = "b" * 64
+        current = {"id": "replacement", "provider": "opencode_go", "state": "returned",
+                   "model": "deepseek-v4.1-flash", "retried_operation_id": "original",
+                   "usage": {"billing_source": "go-plus", "balance_cost": 0}}
+        first = {"id": "original", "provider": "opencode_go", "model": "glm-5.3-flash",
+                 "go_fallback_ready": True, "go_stream": {"response_id": "private-response-id"},
+                 "reconciliation": {"finish_reason": "length", "outcome": "terminal_completion",
+                                    "source": "original_stream", "billing_source": "go-plus",
+                                    "balance_cost": 0, "response_id": "private-response-id"}}
         calls = []
 
         class Handler(BaseHTTPRequestHandler):
@@ -36,7 +44,10 @@ class TaskMCPTests(unittest.TestCase):
                 payload = json.dumps({"task_id":task, "files":["src/a"], "diff":"+new", "fingerprint":fingerprint,
                                       "reviewable":True, "matches_receipt":True, "truncated":False}).encode()
                 if self.path.endswith("/status"):
-                    payload = json.dumps({"task_id":task,"phase":"prepared","status":"prepared","revision":1,
+                    waiting = current["state"] == "needs_input"
+                    payload = json.dumps({"task_id":task,"phase":"waiting_model_input" if waiting else "worktree_ready",
+                                          "status":"waiting" if waiting else "planned","revision":1,
+                                          "model_operation":current, "model_history":[first],
                                           "panel_input":{"origin":{"client":"opencode","session":"ses_fixture",
                                                                    "checkout":"private-path"}}}).encode()
                 self.send_response(200)
@@ -55,6 +66,28 @@ class TaskMCPTests(unittest.TestCase):
                 status = await client.call_tool("task_status", {})
                 summary = status.structured_content or json.loads(status.content[0].text)
                 self.assertEqual(summary["source_session"], {"client":"opencode", "session":"ses_fixture"})
+                self.assertEqual(summary["fallback"], {"from_model": "glm-5.3-flash",
+                                                       "to_model": "deepseek-v4.1-flash", "reason": "length"})
+                self.assertNotIn("private-response-id", json.dumps(summary))
+                current.update(state="needs_input", question="Which evidence should be shown?")
+                waiting = await client.call_tool("task_status", {})
+                question = waiting.structured_content or json.loads(waiting.content[0].text)
+                self.assertEqual(question["phase"], "waiting_model_input")
+                self.assertEqual(question["question"], current["question"])
+                self.assertEqual(question["fallback"], summary["fallback"])
+                current["state"] = "returned"
+                for invalid in ({"id": "unrelated"}, {"go_fallback_ready": False}, {"model": current["model"]},
+                                {"go_stream": {"response_id": "unrelated-response"}}):
+                    before = first.copy()
+                    first.update(invalid)
+                    limited = await client.call_tool("task_status", {})
+                    self.assertFalse(limited.is_error)
+                    self.assertNotIn("fallback", limited.structured_content or json.loads(limited.content[0].text))
+                    first.update(before)
+                current["usage"] = {"billing_source": "go-plus", "balance_cost": 1}
+                limited = await client.call_tool("task_status", {})
+                self.assertFalse(limited.is_error)
+                self.assertNotIn("fallback", limited.structured_content or json.loads(limited.content[0].text))
                 result = await client.call_tool("task_diff", {"path":"src/a"})
                 self.assertFalse(result.is_error, result.content)
                 value = result.structured_content or json.loads(result.content[0].text)
@@ -76,7 +109,7 @@ class TaskMCPTests(unittest.TestCase):
                 thread.join()
             origin = f"http://127.0.0.1:{server.server_port}"
             self.assertEqual(calls, [
-                ("/api/local/status", {"task_id":task}, "Bearer fixture", origin),
+                *(("/api/local/status", {"task_id":task}, "Bearer fixture", origin) for _ in range(7)),
                 ("/api/local/diff", {"task_id":task, "path":"src/a"}, "Bearer fixture", origin),
                 ("/api/local/revise", {"task_id":task, "fingerprint":fingerprint, "message":"Revise"},
                  "Bearer fixture", origin)])

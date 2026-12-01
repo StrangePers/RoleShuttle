@@ -11,6 +11,32 @@ from mcp.server.mcpserver import Context
 from mcp.server.mcpserver.exceptions import ToolError
 
 
+def _settled_go_fallback(record, operation):
+    def subscription_use(usage):
+        cost = usage.get("balance_cost")
+        return (usage.get("billing_source") in {"go", "go-plus", "go-teams"}
+                and type(cost) in {int, float} and cost == 0)
+
+    previous_id = operation.get("retried_operation_id")
+    if (not previous_id or operation.get("provider") != "opencode_go"
+            or operation.get("state") not in {"returned", "needs_input"}
+            or not subscription_use(operation.get("usage") or {})):
+        return None
+    previous = next((item for item in record.get("model_history") or [] if item.get("id") == previous_id), {})
+    evidence = previous.get("reconciliation") or {}
+    response_id = evidence.get("response_id")
+    if (previous.get("provider") != "opencode_go" or previous.get("go_fallback_ready") is not True
+            or evidence.get("outcome") != "terminal_completion" or evidence.get("source") != "original_stream"
+            or evidence.get("finish_reason") != "length" or not subscription_use(evidence)
+            or not response_id or response_id != (previous.get("go_stream") or {}).get("response_id")):
+        return None
+    from_model, to_model = previous.get("model"), operation.get("model")
+    if (isinstance(from_model, str) and isinstance(to_model, str)
+            and from_model and to_model and from_model != to_model):
+        return {"from_model": from_model, "to_model": to_model, "reason": "length"}
+    return None
+
+
 def task_server(descriptor, task_id, *, client_acceptance=False):
     if not descriptor.is_absolute() or not re.fullmatch("[0-9a-f]{32}", task_id):
         raise ValueError("Expected an absolute desktop descriptor and a local task ID")
@@ -45,6 +71,9 @@ def task_server(descriptor, task_id, *, client_acceptance=False):
         if origin.get("client") == "opencode" and isinstance(origin.get("session"), str):
             result["source_session"] = {"client": "opencode", "session": origin["session"]}
         result["operation_id"] = operation.get("id")
+        fallback = _settled_go_fallback(record, operation)
+        if fallback:
+            result["fallback"] = fallback
         if record["phase"] == "waiting_model_input":
             result["question"] = operation.get("question")
         if record.get("acceptance"):
