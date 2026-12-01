@@ -317,3 +317,16 @@ fingerprint `ab73504e00d261333d0d0d82260e913889f85de7982305b86c7b8a1756bc638f`
 and passing check `0de10ae171784aedb052a55f955dde9a`. The remaining
 live gate is generation and checks of a fresh Go fallback correction
 from that native surface.
+
+Fresh native task `88ddf4f6` ran in the restored OpenCode chat `4ea7364c`.
+The first two-file correction used GLM-5.3 Flash at zero balance cost and
+passed registered check `de65e89c` on fingerprint `ca9b9461`. A follow-up
+revision strengthened the malformed-catalog test. Its real Go Plus
+fallback switched from GLM-5.3 Flash (`ad27578b`) to DeepSeek V4.1 Flash
+(`336d35cd`) after a verified terminal `length`. DeepSeek hit the same
+limit. An explicit settled retry of DeepSeek (`edac59ba`) also hit it and
+triggered the next saved fallback, Kimi K3.1 Pro (`0b0062b0`). Kimi
+reached the cap as well. Each terminal receipt came from the original
+stream and confirmed zero balance cost. The task remains in
+`model_unsettled`; its prior passing patch is preserved. The fresh
+fallback-produced patch and its acceptance remain open.
