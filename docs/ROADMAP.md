@@ -330,3 +330,26 @@ reached the cap as well. Each terminal receipt came from the original
 stream and confirmed zero balance cost. The task remains in
 `model_unsettled`; its prior passing patch is preserved. The fresh
 fallback-produced patch and its acceptance remain open.
+
+Task `b3ca9d74` verified the short correction through owner acceptance in
+restored Orca chat `4ea7364c`. The isolated pilot set a 128-token output
+cap on the primary GLM-5.3 Flash correction and supplied validated hunks.
+Go confirmed terminal `length` on the original stream, and RoleShuttle
+automatically invoked DeepSeek V4.1 Flash with its normal budget. DeepSeek
+returned the incremental two-file correction. Both Go Plus operations
+had zero balance cost. The same native chat opened the review card.
+Owner acceptance at `2026-12-01T19:50:25.487762Z` matched passing check
+`10c740652bbd4ce888f865a6540ff49d` and fingerprint
+`9f77f714b2fb5fcaa256b88151de649aff73dd29ab4f60e85ad38ed556cd2442`.
+The working profile kept its normal output cap.
+
+#### BenchFlock remote execution preflight
+
+RoleShuttle's current `mesh_stage.py` is a model adapter. Start the remote
+checkout pilot with an offline receipt fixture at the execution boundary.
+Bind the RoleShuttle task and attempt to one original manager request UUID
+and its eventual mesh job ID. Carry the pinned Git base, candidate diff
+digest and returned artifact digests through verification. Use the same
+request UUID to reconcile a lost submission response. Admission refusal
+and verified cancellation must leave the attempt unapplied. Exercise those
+cases with a disposable checkout before attaching an admitted executor.
