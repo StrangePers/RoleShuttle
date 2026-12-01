@@ -49,3 +49,44 @@ correction and final-approval cycle exercised both fallback receipts and
 verified checkout application. Next, compare the preset through an RS-07
 multifile correction and restored question. Switch the working profile after
 confirming that its open tasks can resume with their pinned settings.
+
+#### RS-07 restored OpenCode chat
+
+1 December 2026. In Orca 1.4.284 the native OpenCode chat
+`114b3044-d2a9-4b12-a5f0-42f4edb34b43` read the pending question for isolated
+task `9a49d55cefe2468799fb8ce492903d72` over task-scoped MCP. Orca closed and
+reopened the chat with the same session ID. The restored chat submitted the
+synthetic answer once against operation `965526425bb6431eae028d9cb6fcc045`.
+The answer stage used a deliberately short GLM-5.3 Flash output cap to exercise
+a real terminal `length`. RoleShuttle retained the original receipt and used
+Qwen4 Max once. Both receipts reported Go Plus and zero balance cost.
+
+The change touched `label.py` and `notice.py`. Both individual diff views and
+the full diff agreed on fingerprint
+`5e8fffc98c626a8fa8f0592b7977e8d0eb2c899e80b8846d2530d13421e24f17`.
+Check run `b6aad63d878549549d162ad3ab394fec` passed. The restored chat retrieved
+the same fingerprint with `task_diff`. The isolated candidate reached review.
+One preceding fixture terminated during the fallback and a read-only recovery
+lookup returned 404. That operation was never resubmitted. Another fixture
+exposed a mismatched expected value in the test check. The passing run used
+a new task and the corrected assertion.
+
+#### RS-07 profile switch rehearsal
+
+1 December 2026. The isolated SQLite rehearsal read all 104 working task
+records and preserved their revisions. Eight unfinished tasks already pin two
+older advanced settings revisions. Two have saved proposals with valid
+worktrees and current project revisions. Their patches fail Git validation
+with a corrupt patch or a hunk without a file header. Five Go requests and one
+OpenRouter request remain unsettled. None of the five Go requests passes the
+existing retry gate. The current Codex question `dc393e1a` has a matching
+project revision and worktree base and has no advanced revision pin.
+
+Changing model assignments alone left the advanced revision unchanged, and an
+offline control task answered its saved question on its original route.
+Changing advanced fallback settings blocked the same kind of answer before
+provider submission. Restoring the previous settings values created a new
+revision and left the guard in place. A full profile switch remains gated on
+recovering or explicitly closing the unfinished tasks and testing continuation
+with a stable pinned revision. Existing proposals and unsettled operations
+must retain their worktrees and evidence.
