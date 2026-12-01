@@ -120,3 +120,26 @@ selected Go and chose another Go model when the primary was unavailable.
 Project transfer restrictions and a rollback of the settings values both passed.
 The working runtime and settings have yet to switch. The confirmed-length
 fallback still requires the candidate runtime.
+
+#### RS-07 working Go profile switch
+
+1 December 2026. Installed the local wheel
+`0.1.0a19+mcp.3.desktop.2.gofallback.1` from `53eca07` with a distinct local
+package version. Thirty-two focused tests passed against the installed
+package. The working desktop restarted and read the configured Go-first
+order in all six categories. The panel, task MCP and Review Pilot report
+passed. All 104 task records and the protected financial and review databases
+matched the pre-switch bytes. The waiting Codex question retained the same
+operation and revision. The former runtime and both settings databases are
+available for guarded rollback.
+
+The live fallback check ran over loopback HTTP with the installed interpreter
+and copied working routing settings. A synthetic task deliberately capped
+GLM-5.3 Flash at 32 output tokens. The stream confirmed `length` and the
+executor selected DeepSeek V4.1 Flash exactly once. Both receipts verified
+Go Plus and zero balance cost. The replacement patched two files, both
+per-file views kept the full diff fingerprint, and the registered check
+passed. Reopening the launch returned the saved result. The working settings,
+task history and listener were unchanged during the isolated model check.
+The archived verification record is `installed-go-smoke.json` in the local
+deployment directory.
