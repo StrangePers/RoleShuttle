@@ -303,6 +303,33 @@ Restart OpenCode to load the plugin. The installer updates `plugins/roleshuttle-
 
 A review that fails before transmission can be retried with the same tool inputs in the same dialogue. If delivery is uncertain and the receipt has a provider completion ID, the adapter attempts a read-only lookup. It only recovers a complete response with verified model and subscription billing. Otherwise the receipt remains unconfirmed and the adapter prevents a second submission. Only a verified final approval can authorize application.
 
+### Keep the task-scoped MCP connected in OpenCode V2
+
+For a native OpenCode chat in Orca, run the recovery command once before opening
+or restoring the chat. Use the Python and private `desktop.json` from the
+RoleShuttle installation. The descriptor must name the local OpenCode executable.
+Pass the registered source checkout of the task.
+
+```powershell
+python -I -B -m roleshuttle.task_mcp_recovery --desktop 'C:\RoleShuttle\desktop.json' --task '<task-id>' --checkout 'D:\work\example' --watch-seconds 1800 --orca-project-config
+```
+
+Orca's private OpenCode server loads the task entry from
+`.opencode/opencode.jsonc` at that checkout. The command pins the MCP protocol
+to `2026-07-28` and checks that it can create the file without replacing an
+existing configuration. Keep it running through chat restoration. Stop it with
+Ctrl+C or let the watch window end to remove its temporary file. Global
+configuration stays unchanged.
+
+For OpenCode's shared background server, omit `--orca-project-config`. The
+command checks that exact checkout's runtime catalog, restores a missing
+registration and removes its own entry on exit.
+
+Request approval with the checked fingerprint. If the native client cannot
+display the confirmation form, RoleShuttle opens the task's review card in the
+browser. Review the diff there and use **Accept result** to record a decision.
+If the fingerprint changed in the meantime, the card asks for a fresh review.
+
 ## RoleShuttle MCP for Codex, Qwen Code and other clients
 
 RoleShuttle exposes the guarded review, correction and apply tools through one local

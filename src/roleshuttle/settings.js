@@ -4,6 +4,8 @@ const navigation = new URLSearchParams(location.hash.slice(1));
 const token = navigation.get("token");
 const archiveTarget = navigation.get("archive");
 let taskTarget = navigation.get("task");
+const linkedTask = taskTarget;
+let linkedFingerprint = navigation.get("fingerprint");
 if (token) history.replaceState(null, "", location.pathname);
 const card = /^[0-9a-f]{32}$/.test(taskTarget || "");
 if (card) {
@@ -1249,6 +1251,10 @@ localField("actions").addEventListener("click", async event => {
     const operation = localTask.model_operation;
     const body = {task_id: taskId, fingerprint: localFingerprint, operation_id: operation?.id,
                   message: localField("message").value};
+    const expectedFingerprint = action === "diff" && taskId === linkedTask && /^[0-9a-f]{64}$/.test(linkedFingerprint || "")
+        ? linkedFingerprint : undefined;
+    if (expectedFingerprint) linkedFingerprint = null;
+    if (action === "accept") body.check_run_id = localTask.check_receipt?.id;
     if (action === "check-log") Object.assign(body, localTask.last_check_log);
     if (action === "close-go") {
         const comment = localField("go-close-comment");
@@ -1268,6 +1274,11 @@ localField("actions").addEventListener("click", async event => {
         if (localTask?.task_id !== taskId) return;
         if (action === "diff") {
             if (localTask.revision !== openedRevision) return;
+            if (expectedFingerprint && result.fingerprint !== expectedFingerprint) {
+                clearLocalDiff();
+                localField("status").textContent = "The linked version changed. Open the current diff to review it again.";
+                return;
+            }
             localFingerprint = result.fingerprint;
             renderLocalDiff(result);
             localField("diff").focus();

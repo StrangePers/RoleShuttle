@@ -5,6 +5,8 @@ from http.client import HTTPConnection, HTTPException
 import json
 from pathlib import Path
 import re
+from urllib.parse import urlencode
+import webbrowser
 
 from mcp.server import MCPServer
 from mcp.server.mcpserver import Context
@@ -37,32 +39,52 @@ def _settled_go_fallback(record, operation):
     return None
 
 
-def task_server(descriptor, task_id, *, client_acceptance=False):
+def _validate_binding(descriptor, task_id):
     if not descriptor.is_absolute() or not re.fullmatch("[0-9a-f]{32}", task_id):
         raise ValueError("Expected an absolute desktop descriptor and a local task ID")
+
+
+def _panel_access(descriptor):
+    port = json.loads(descriptor.read_text(encoding="utf-8-sig"))["port"]
+    if type(port) is not int or not 1 <= port <= 65535:
+        raise ToolError("Invalid RoleShuttle port")
+    token = json.loads(descriptor.with_name("panel.cap").read_bytes())["token"]
+    return port, token
+
+
+def task_request(descriptor, task_id, action, *, timeout=300, **fields):
+    _validate_binding(descriptor, task_id)
+    port, token = _panel_access(descriptor)
+    conn = HTTPConnection("127.0.0.1", port, timeout=timeout)
+    try:
+        conn.request("POST", "/api/local/" + action, json.dumps({"task_id": task_id, **fields}),
+                     {"Origin": f"http://127.0.0.1:{port}", "Authorization": "Bearer " + token,
+                      "Content-Type": "application/json"})
+        response = conn.getresponse()
+        value = json.loads(response.read())
+    except (OSError, HTTPException, ValueError) as error:
+        raise ToolError("Unconfirmed response. Inspect task status before retrying.") from error
+    finally:
+        conn.close()
+    if response.status != 200:
+        raise ToolError(value.get("error", "RoleShuttle request failed"))
+    if value.get("task_id") != task_id:
+        raise ToolError("Task identity mismatch")
+    return value
+
+
+def _open_review_card(descriptor, task_id, fingerprint):
+    port, token = _panel_access(descriptor)
+    fragment = urlencode({"token": token, "task": task_id, "fingerprint": fingerprint})
+    return webbrowser.open(f"http://127.0.0.1:{port}/#{fragment}")
+
+
+def task_server(descriptor, task_id, *, client_acceptance=False):
+    _validate_binding(descriptor, task_id)
     server = MCPServer("roleshuttle")
 
     def request(action, **fields):
-        port = json.loads(descriptor.read_text(encoding="utf-8-sig"))["port"]
-        token = json.loads(descriptor.with_name("panel.cap").read_bytes())["token"]
-        if type(port) is not int or not 1 <= port <= 65535:
-            raise ToolError("Invalid RoleShuttle port")
-        conn = HTTPConnection("127.0.0.1", port, timeout=300)
-        try:
-            conn.request("POST", "/api/local/" + action, json.dumps({"task_id": task_id, **fields}),
-                         {"Origin": f"http://127.0.0.1:{port}", "Authorization": "Bearer " + token,
-                          "Content-Type": "application/json"})
-            response = conn.getresponse()
-            value = json.loads(response.read())
-        except (OSError, HTTPException, ValueError) as error:
-            raise ToolError("Unconfirmed response. Inspect task status before retrying.") from error
-        finally:
-            conn.close()
-        if response.status != 200:
-            raise ToolError(value.get("error", "RoleShuttle request failed"))
-        if value.get("task_id") != task_id:
-            raise ToolError("Task identity mismatch")
-        return value
+        return task_request(descriptor, task_id, action, **fields)
 
     def summary(record):
         operation = record.get("model_operation") or {}
@@ -103,9 +125,16 @@ def task_server(descriptor, task_id, *, client_acceptance=False):
         return summary(request("revise", fingerprint=fingerprint, message=message))
 
     if client_acceptance:
+        opened_cards = set()
+        acceptance_lock = asyncio.Lock()
+
         @server.tool()
         async def request_acceptance(fingerprint: str, ctx: Context) -> dict:
             """Ask the client for explicit approval of a reviewed and checked task version."""
+            async with acceptance_lock:
+                return await confirm_acceptance(fingerprint, ctx)
+
+        async def confirm_acceptance(fingerprint, ctx):
             task = await asyncio.to_thread(request, "status")
             receipt = task.get("check_receipt") or {}
             if not receipt.get("passed") or receipt.get("fingerprint") != fingerprint:
@@ -120,8 +149,17 @@ def task_server(descriptor, task_id, *, client_acceptance=False):
                     requested_schema={"type":"object", "properties":{
                         "approve":{"type":"boolean", "title":"Accept this checked version"}}, "required":["approve"]},
                     related_request_id=ctx.request_id)
-            except Exception as error:
-                raise ToolError("Confirmation unavailable. The review card can accept this task.") from error
+            except Exception:
+                if fingerprint not in opened_cards:
+                    try:
+                        opened = await asyncio.to_thread(_open_review_card, descriptor, task_id, fingerprint)
+                    except (OSError, ValueError, KeyError, ToolError, webbrowser.Error):
+                        opened = False
+                    if not opened:
+                        raise ToolError("Confirmation unavailable. Open the RoleShuttle review card for this task.") from None
+                    opened_cards.add(fingerprint)
+                return {"task_id": task_id, "decision": "review_card_opened", "fingerprint": fingerprint,
+                        "check_run_id": receipt["id"]}
             if decision.action != "accept" or (decision.content or {}).get("approve") is not True:
                 return {"task_id":task_id, "decision":"not_accepted"}
             result = await asyncio.to_thread(request, "accept", fingerprint=fingerprint, check_run_id=receipt["id"])

@@ -167,6 +167,65 @@ The controller implemented the scoped MCP summary in `075241b`. The public
 object contains the two model names and the reason. Stdio regression tests
 cover both a returned patch and a pending follow-up question, mismatched
 receipts, a same-model retry and nonzero balance cost. The existing desktop
-still uses the fallback deployment. Next verify native MCP discovery on a
-fresh real workspace before sending work and run the final review/check/apply
-cycle with the exact fallback receipt.
+still uses the fallback deployment.
+
+1 December 2026. A fresh real documentation task `1f6087b5` used the installed
+wheel and copied working routing settings in an isolated profile. OpenCode
+2.4.2 on Windows did not discover the local server from `opencode.json` for
+the correct checkout. Registering the trusted server with
+`PUT /api/experimental/mcp/{name}` and a `{"config": …}` body at the exact
+`location[directory]` made it `connected`. After Orca 1.4.284 restored the
+same native chat `d2cb2128…`, the tools were missing from its catalog. The
+same scoped registration restored them. The chat verified and answered
+operation `be006b17…` once.
+
+The deliberate 32-token limit reproduced a confirmed GLM-5.3 Flash `length`.
+DeepSeek V4.1 Flash returned the patch on Go Plus at zero balance cost. The
+registered check `2caece48…` passed. The restored chat read the exact
+`docs/integrations.md` diff with fingerprint `bfab2172…`. Its MCP acceptance
+request returned `Confirmation unavailable`. The owner's decision was then
+submitted through the RoleShuttle review card in Chrome. The receipt links the
+same fingerprint and check run. The test profile and checkout were removed,
+the named MCP registration was absent, and the working databases matched
+their pre-run hashes. Evidence is in `real-orca-1f6087b5/receipt.json` in the
+local fallback deployment directory.
+
+#### RS-07 recovery and review-card handoff
+
+1 December 2026. The recovery command monitors the exact registered checkout
+and restores its missing OpenCode V2 MCP registration. It resolves an uncertain
+registration against the catalog and preserves cleanup ownership across an
+interrupted run. The task MCP opens a loopback review card with the checked
+fingerprint when the client fails to render a confirmation form. The card
+checks the linked fingerprint and submits the displayed check run on acceptance.
+
+Independent RoleShuttle review `rs-a53d234a32fa4bb8890830530f3a8042` returned
+from Qwen4 Max on Go Plus with zero balance cost after Kimi's confirmed output
+limit. The candidate serializes simultaneous approval requests and preserves
+registration cleanup ownership. The acceptance endpoint already rejects a
+superseded check run under the task lock.
+
+Task `3ec9a002` carried the real six-file patch and passed registered check
+`12be8715a8734715b0cdddccd4e51524`. After the test removed its named MCP
+registration, the watcher restored it through the runtime API. Orca restored
+the same tab `a87ed4d0…`. Its OpenCode client exposed neither the direct tools
+nor the scoped Code Mode entries. Orca's child server used a separate loopback
+listener from the OpenCode CLI's default server. The child log also reported
+a mismatch during MCP protocol probing.
+
+A real stdio client without form support called `request_acceptance` for that
+same task and fingerprint. The tool opened Chrome automatically, where the
+review card showed all six files and passing checks. The owner's decision
+produced a matching `accepted` receipt at `2026-12-01T12:29:07Z`. The test profile
+was removed and the working database hashes matched. The accepted diff,
+watcher log and receipt are archived in the local `rs07-automation-56c0b0ef`
+directory.
+
+The native follow-up `0b0ce22a` used `--orca-project-config`. The watcher wrote
+the temporary task entry with MCP protocol `2026-07-28` before launch. Orca
+1.4.284 restored the same OpenCode 2.4.2 chat `eefd6424…` and started a new
+private server. Both server instances discovered the task's five tools. The
+restored chat read the six-file diff with fingerprint `eeec8482…`, then called
+`request_acceptance` with registered check `55ac39e3…`. Its response was
+`review_card_opened`, and Chrome opened the local card. This follow-up verified
+the handoff. The owner's recorded acceptance belongs to `3ec9a002`.

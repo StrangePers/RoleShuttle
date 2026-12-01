@@ -9,6 +9,7 @@ import sys
 import tempfile
 from threading import Thread
 import unittest
+from urllib.parse import parse_qs, urlsplit
 
 import roleshuttle
 
@@ -141,14 +142,33 @@ class TaskMCPTests(unittest.TestCase):
         async def exercise(root):
             decision = types.ElicitResult(action="decline")
             questions = []
+            opened_cards = root / "opened-cards"
 
             async def confirm(_ctx, form):
                 self.assertEqual(set(form.requested_schema), {"type", "properties", "required"})
                 questions.append(form.message)
+                if decision is None:
+                    raise RuntimeError("This client cannot display a form")
                 return decision
 
+            launcher = """
+import sys
+from pathlib import Path
+from unittest.mock import patch
+from roleshuttle.task_mcp import main
+
+opened_cards = Path(sys.argv.pop(1))
+def open_card(url):
+    with opened_cards.open('a', encoding='utf-8') as log:
+        print(url, file=log)
+    return True
+
+with patch('webbrowser.open', open_card):
+    main()
+"""
             params = StdioServerParameters(command=sys.executable, args=[
-                "-B", "-m", "roleshuttle.task_mcp", "--desktop", str(root/"desktop.json"), "--task", task, "--client-acceptance"],
+                "-B", "-c", launcher, str(opened_cards), "--desktop", str(root/"desktop.json"),
+                "--task", task, "--client-acceptance"],
                 env={**os.environ, "PYTHONPATH":str(Path(roleshuttle.__file__).resolve().parents[1])})
             async with stdio_client(params) as (reader, writer), ClientSession(reader, writer, elicitation_callback=confirm) as client:
                 await client.initialize()
@@ -162,11 +182,28 @@ class TaskMCPTests(unittest.TestCase):
                                  types.ElicitResult(action="accept", content={"approve":False})):
                     self.assertFalse((await ask()).is_error)
                     self.assertFalse(writes)
+                self.assertFalse(opened_cards.exists())
+                self.assertEqual(len(questions), 3)
+
+                decision = None
+                for _ in range(2):
+                    result = await ask()
+                    self.assertFalse(result.is_error)
+                    value = result.structured_content or json.loads(result.content[0].text)
+                    self.assertEqual(value, {"task_id":task, "decision":"review_card_opened",
+                                             "fingerprint":fp, "check_run_id":"run-1"})
+                self.assertFalse(writes)
+                [url] = opened_cards.read_text(encoding="utf-8").splitlines()
+                card = urlsplit(url)
+                self.assertEqual((card.scheme, card.hostname, card.port), ("http", "127.0.0.1", server.server_port))
+                self.assertEqual(parse_qs(card.fragment), {"task":[task], "fingerprint":[fp], "token":["fixture"]})
+
                 decision = types.ElicitResult(action="accept", content={"approve":True})
-                self.assertFalse((await ask()).is_error)
-                self.assertFalse((await ask()).is_error)
+                before_acceptance = len(questions)
+                responses = await asyncio.gather(ask(), ask())
+                self.assertFalse(any(response.is_error for response in responses))
                 self.assertEqual(writes, [{"task_id":task, "fingerprint":fp, "check_run_id":"run-1"}])
-                self.assertEqual(len(questions), 4)
+                self.assertEqual(len(questions), before_acceptance + 1)
                 self.assertTrue(all(task in q and fp in q and "run-1" in q for q in questions))
 
         with tempfile.TemporaryDirectory() as folder, ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
