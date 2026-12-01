@@ -467,3 +467,19 @@ Qwen4 Max on Go Plus at zero balance cost. Review findings informed the
 early replay guard, receipt shape checks and explicit Git diff format.
 The adapter is in source; a live remote manager-agent installation run
 remains separate from the loopback and the earlier dispatcher smoke.
+
+The working desktop switched to `rs07.5` from `47f86f6`. It retained 104
+tasks, seven protected database hashes, the original pending MCP operation,
+Go configuration and the prior runtime for rollback.
+
+A real Mac Studio agent request used an isolated manager journal and a
+synthetic one-file checkout. The manager dropped the accepted response
+of request `46a0f135`. A new process reconciled its original UUID to the
+same job `admins-mac-studio-0158` with submission disabled. The executor
+timed out on its admitted DeepSeek model after five minutes, with an
+empty event log and no result bundle. A second request for Inkling was
+refused at admission and reconciled as `NOT_ACCEPTED`. The installed
+adapter refused the failed job, kept the local checkout clean and
+created zero patch attempts. RS review `rs-a7bec6869b734fb4b5e994da4c666b79`
+confirmed those outcomes on Go Plus at zero balance cost. Positive remote
+acceptance awaits a successful admitted agent result.
