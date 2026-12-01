@@ -418,3 +418,13 @@ the reservation, exact VM, power state, NIC configuration and inherited
 shares on Stranger before resuming or retiring this clone. Independent
 RS review `rs-c36863e8b10c454389bc89054f16035f` confirmed the incomplete
 acceptance. The review ran on Go Plus with zero balance cost.
+
+Host follow-up confirmed that Ubuntu 1 reports `aborted` on the admitted
+template UUID. The failed clone's scoped status still returns
+`VM is not permitted`. The saved OpenSSH key was rejected; the configured
+NetBird account completed SSO and was rejected at the SSH handshake.
+The template state does not prove which clone isolation condition failed.
+RS diagnosis `rs-a02a77785aec4d2097047933ebddd058` confirmed the evidence
+needed from the exact clone: VM state, all eight NIC modes, and inherited
+machine shares. The host requires an authorized VirtualBox inventory
+before repair or retry. No acceptance receipt exists.
