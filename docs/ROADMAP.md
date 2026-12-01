@@ -447,3 +447,23 @@ VirtualBox readback matched the original `Portable-OpenCode` definition
 field for field. The pilot used the dispatcher smoke UUID and enrollment
 job with a controlled one-file project. A production adapter that binds
 the separate BenchFlock manager job journal to RoleShuttle remains open.
+
+RoleShuttle now provides `local-task import-benchflock` for a durable
+BenchFlock write-agent request. It uses the installed manager environment
+to read the journal and verify the original request, store, principal and
+successful job. It checks the returned bundle size and digest, requires one
+result commit whose sole parent is the pinned base, and records provenance
+with the local execution attempt before any patch mutation. Local checks
+and explicit acceptance use the resulting fingerprint as usual.
+
+The three opt-in BenchFlock integration cases passed. The new CLI case used
+a real loopback executor and its generated Git bundle with a deterministic
+test agent. It dropped the accepted response, restarted the manager
+process, prohibited a submission during reconciliation, and observed one
+job. RoleShuttle rejected an unknown request and a replay with a different
+UUID, applied the verified bundle once, passed registered checks and accepted
+the exact fingerprint. RS review `rs-ff9ce70b5c4a41c2a4f2002eb794428f` used
+Qwen4 Max on Go Plus at zero balance cost. Review findings informed the
+early replay guard, receipt shape checks and explicit Git diff format.
+The adapter is in source; a live remote manager-agent installation run
+remains separate from the loopback and the earlier dispatcher smoke.

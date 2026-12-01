@@ -435,3 +435,27 @@ The Windows candidate was discovered by the installed Codex app server and Qwen
 Code. A separate test ran the complete refusal and recovery cycle over stdio on
 the installed wheel with an offline provider fixture, including replay from a
 new MCP process and exact application of the approved patch.
+
+### Import a BenchFlock manager result
+
+Prepare a writable task at the exact source commit of a BenchFlock agent
+request, then create its detached worktree. Use the installed BenchFlock
+manager environment and the config that owns the original request.
+
+```text
+roleshuttle local-task import-benchflock <task-id> --manager-config <manager.toml> --request-id <request-uuid>
+roleshuttle local-task review <task-id>
+roleshuttle local-task check <task-id> --fingerprint <fingerprint>
+roleshuttle local-task accept <task-id> --fingerprint <fingerprint>
+```
+
+The import reads the durable manager journal and looks up the same
+request on its original executor. It requires a successful write-mode
+agent job for the same source path and Git base. It downloads one
+size- and SHA-256-verified `result.bundle`, checks that it contains exactly
+one commit on that base, and derives the patch in a temporary Git
+repository. The local patch attempt retains the request, store, job,
+payload and artifact identities before it applies the scoped diff.
+Importing the exact same result returns the same attempt. The import
+does not submit work, land a branch or approve the result. Normal
+RoleShuttle check, review and acceptance rules apply.

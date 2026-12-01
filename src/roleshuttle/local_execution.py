@@ -77,7 +77,7 @@ def _review(root, record, *, display_path=None):
     return snapshot(root, contract, contract.get("generated_paths", ()), display_path=display_path)
 
 
-def _start(record, digest, expected_files, model_operation, before):
+def _start(record, digest, expected_files, model_operation, before, benchflock_source):
     with database(write=True) as db:
         current = load_task(db, record["task_id"])
         if current["revision"] != record["revision"] or current["phase"] not in {"worktree_ready", "model_revision_ready"}:
@@ -87,6 +87,8 @@ def _start(record, digest, expected_files, model_operation, before):
             raise ValueError("Project revision changed. Prepare a new task.")
         attempt = {"id": uuid4().hex, "executor": "local-patch", "patch_sha256": digest,
                    "expected_files": sorted(expected_files), "started_at": stamp(), "status": "applying"}
+        if benchflock_source is not None:
+            attempt.update(executor="benchflock-patch", benchflock_source=benchflock_source)
         if model_operation:
             executor = {"opencode_go":"opencode-go-patch","mac-omlx":"mesh-local-patch"}.get(
                 model_operation.get("provider"),"codex-patch")
@@ -113,7 +115,7 @@ def _finish(record, evidence, *, recovered=False):
                            attempts=[*attempts[:-1], last])
 
 
-def execute_patch(task_id, patch_file=None):
+def execute_patch(task_id, patch_file=None, *, benchflock_source=None):
     show_task(task_id)
     home = profile_home().resolve()
     with _operation_lock(home, task_id):
@@ -129,6 +131,7 @@ def execute_patch(task_id, patch_file=None):
             content = read_patch(patch_file)
         digest = hashlib.sha256(content).hexdigest()
         if (record["phase"] == "patch_applied" and record["attempts"][-1]["patch_sha256"] == digest
+                and record["attempts"][-1].get("benchflock_source") == benchflock_source
                 and (not operation or record["attempts"][-1].get("model_operation_id") == operation["id"])):
             return record
         revision_base = operation.get("base_fingerprint") if operation else None
@@ -148,7 +151,7 @@ def execute_patch(task_id, patch_file=None):
             # Generated diffs may omit context. The task already verifies the exact clean base.
             options = ("--unidiff-zero",) if operation else ()
             _apply(root, staged, *options, "--check")
-            record = _start(record, digest, expected_files, operation, before)
+            record = _start(record, digest, expected_files, operation, before, benchflock_source)
             try:
                 _apply(root, staged, *options)
                 verify_task_worktree(home, record, clean=False)
