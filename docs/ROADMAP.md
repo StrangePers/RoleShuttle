@@ -229,3 +229,19 @@ restored chat read the six-file diff with fingerprint `eeec8482…`, then called
 `request_acceptance` with registered check `55ac39e3…`. Its response was
 `review_card_opened`, and Chrome opened the local card. This follow-up verified
 the handoff. The owner's recorded acceptance belongs to `3ec9a002`.
+
+The working RoleShuttle desktop switched to local wheel
+`0.1.0a19+mcp.3.desktop.2.gofallback.1.rs07.1` from `dcfa0d3`. The existing
+loopback listener kept the profile, all 104 tasks and the active Go settings.
+Seven protected database hashes matched. The installed MCP read the pending
+task `dc393e1a…` with its original operation ID. The previous interpreter and
+desktop descriptor were retained for rollback.
+
+The active wheel drove an isolated RS-07 trial in Orca for `f40cb4dc`.
+Registered check `6cd45e9347794c72887970dbcb43673d` passed. The first
+read-only probe after tab restoration did not find the tool. Its retry read
+the same task and revision in the same tab. The native client then read the
+six-file diff with fingerprint `77db0d0c…`, returned `review_card_opened`, and
+Chrome displayed that task and its passing checks. This observed startup race
+makes a successful read-only `task_status` a useful readiness check before
+review or decisions. The verification did not submit an acceptance decision.
