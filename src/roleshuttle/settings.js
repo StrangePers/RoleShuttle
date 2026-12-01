@@ -5,6 +5,22 @@ const token = navigation.get("token");
 const archiveTarget = navigation.get("archive");
 let taskTarget = navigation.get("task");
 if (token) history.replaceState(null, "", location.pathname);
+const card = /^[0-9a-f]{32}$/.test(taskTarget || "");
+if (card) {
+    document.documentElement.classList.add("task-card");
+    document.querySelector("#local-tasks").hidden = false;
+    document.title = "Task review · RoleShuttle";
+    document.querySelector("#local-title").textContent = "Task review";
+    const expand = document.querySelector("#local-show-panel");
+    expand.hidden = false;
+    expand.addEventListener("click", () => {
+        document.documentElement.classList.remove("task-card");
+        document.title = "Model settings · RoleShuttle";
+        document.querySelector("#local-title").textContent = "Autonomous RoleShuttle tasks";
+        expand.hidden = true;
+    });
+    document.querySelector("#local-message-label").before(document.querySelector("#local-review-diff"));
+}
 const status = document.querySelector("#status");
 const save = document.querySelector("#save");
 const preset = document.querySelector("#preset");
@@ -614,6 +630,7 @@ const localField = id => document.getElementById("local-" + id);
 let localCatalog;
 let localTask;
 let localFingerprint;
+let localDiffPath = "";
 let localBusy = false;
 
 const registrationForm = localField("registration-form");
@@ -783,14 +800,23 @@ checkSetupForm.addEventListener("submit", async event => {
     }
 });
 
+localField("open-origin").addEventListener("click", async () => {
+    const id = localTask?.task_id;
+    if (!id) return;
+    try {
+        await request({task_id:id}, "/api/local/open-origin-terminal");
+    } catch (error) {
+        if (localTask?.task_id === id) localField("status").textContent = error.message;
+    }
+});
+
 function displayLocalTask(task) {
     if (localTask?.task_id !== task.task_id || task.go_closure) {
         localField("go-close-comment").value = "";
     }
-    if (localTask?.revision !== task.revision) {
+    if (localTask?.task_id !== task.task_id || localTask?.revision !== task.revision) {
         localField("go-close-acknowledge").checked = false;
-        localFingerprint = undefined;
-        localField("diff").hidden = true;
+        clearLocalDiff();
         localField("check-log").hidden = true;
         localField("check-log").textContent = "";
     }
@@ -798,14 +824,19 @@ function displayLocalTask(task) {
     localTask = task;
     if (checkSetupChanged || !checkSetup) loadTaskCheckSetup(task);
     localField("controls").hidden = false;
-    const base = task.contract.mode === "read" ? " Â· Base " + task.contract.base_revision.slice(0, 7) : "";
-    localField("id").textContent = task.contract.title + " Â· " + task.task_id + base;
+    const origin = task.panel_input?.origin;
+    const bound = origin?.client === "opencode";
+    localField("origin").hidden = !bound;
+    localField("origin").querySelector("span").textContent = bound ? "OpenCode session " + origin.session : "";
+    localField("open-origin").hidden = !(bound && task.panel_input.orca_terminal);
+    const base = task.contract.mode === "read" ? " · Base " + task.contract.base_revision.slice(0, 7) : "";
+    localField("id").textContent = task.contract.title + " · " + task.task_id + base;
     localField("status").textContent = "Task status: " + task.status +
-        (task.check_receipt?.passed ? " Â· Checks passed" : "");
+        (task.check_receipt?.passed ? " · Checks passed" : "");
     const operation=task.model_operation;
     if (operation?.stream_failure) localField("status").textContent += " · " + operation.stream_failure.message;
     if (operation?.interruption?.local_connection_closed) {
-        localField("status").textContent += " Â· Go connection closed locally. Provider cancellation is unconfirmed.";
+        localField("status").textContent += " · Go connection closed locally. Provider cancellation is unconfirmed.";
     }
     const goRequest = operation?.provider === "opencode_go" ? operation.go_request : undefined;
     const hasRequest = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(goRequest?.log_id || "");
@@ -838,7 +869,7 @@ function displayLocalTask(task) {
             extra_usage_unverified: "Could not confirm that Extra Usage is off. Lookup skipped.",
             invalid_response_id: "The saved Go response ID cannot be used for lookup.",
         };
-        localField("status").textContent += " Â· " + messages[reconciliation.outcome] +
+        localField("status").textContent += " · " + messages[reconciliation.outcome] +
             " Checked " + new Date(reconciliation.checked_at).toLocaleString() + ".";
     }
     const closure = task.go_closure;
@@ -851,10 +882,10 @@ function displayLocalTask(task) {
         ? "Closed manually " + new Date(closure.closed_at).toLocaleString() + "\n" + closure.comment : "";
     const input=task.panel_input;
     localField("route").textContent = operation ? [
-        (operation.routing_category || "medium") + " Â· " + operation.route,
+        (operation.routing_category || "medium") + " · " + operation.route,
         operation.provider, operation.model,
         ...(operation.skipped_routes || []).map(row => "Skipped " + row.route + " (" + row.reason + ")"),
-    ].join(" Â· ") : input?.candidates ? "Queued routes: " + input.candidates.map(row => row.route).join(" â†’ ") : "";
+    ].join(" · ") : input?.candidates ? "Queued routes: " + input.candidates.map(row => row.route).join(" â†’ ") : "";
     localField("question").textContent = task.phase === "waiting_model_input" ? task.model_operation.question : "";
     localField("message-label").hidden = !["waiting_model_input", "patch_applied"].includes(task.phase) || task.status === "accepted";
     localField("proof-label").hidden = task.contract.acceptance_mode !== "project" || task.status !== "review";
@@ -864,6 +895,7 @@ function displayLocalTask(task) {
 function refreshLocalControls() {
     if (!localTask) return;
     checkSetupForm.querySelector("fieldset").disabled = localBusy;
+    localField("diff-file").disabled = localBusy;
     const {phase, status, contract, panel_input, model_operation} = localTask;
     const review = phase === "patch_applied";
     const outcome = model_operation?.reconciliation?.outcome;
@@ -935,7 +967,10 @@ function updateLocalProjects() {
 
 async function loadLocalCatalog() {
     localCatalog = await request(undefined, "/api/local-tasks");
-    if (!localCatalog.enabled) return;
+    if (!localCatalog.enabled) {
+        if (card) localField("status").textContent = "Local task review is unavailable in this panel.";
+        return;
+    }
     localRoot.hidden = false;
     const category=localField("category");
     const previousCategory=category.value || "medium";
@@ -959,7 +994,7 @@ async function loadLocalCatalog() {
     const {assignment, configured_assignment: configured} = localCatalog;
     const execution = assignment.provider === "opencode_go"
         ? `Autonomous execution: OpenCode Go ${assignment.model_id}.`
-        : `Autonomous execution: Codex ${assignment.model_id} Â· ${assignment.effort}.`;
+        : `Autonomous execution: Codex ${assignment.model_id} · ${assignment.effort}.`;
     if (configured?.provider === "opencode_go" && assignment.provider !== "opencode_go") {
         localField("model").textContent = `Saved implementer: OpenCode Go ${configured.model_id}. ${execution} OpenCode Go credential is unavailable to RoleShuttle.`;
     } else {
@@ -969,13 +1004,18 @@ async function loadLocalCatalog() {
     }
     localField("records").replaceChildren(new Option("Open a task", ""));
     for (const task of localCatalog.tasks) {
-        localField("records").add(new Option(task.title + " Â· " + task.status, task.id));
+        localField("records").add(new Option(task.title + " · " + task.status, task.id));
     }
     if (localTask) localField("records").value = localTask.task_id;
     if (taskTarget && /^[0-9a-f]{32}$/.test(taskTarget)) {
-        localField("records").value = taskTarget;
+        const id = taskTarget;
         taskTarget = null;
-        if (localField("records").value) localField("records").dispatchEvent(new Event("change"));
+        // A notification may point to a task older than the catalog window.
+        if (![...localField("records").options].some(option => option.value === id)) {
+            localField("records").add(new Option(id, id));
+        }
+        localField("records").value = id;
+        await openLocalRecord(id, true);
     }
 }
 
@@ -1016,7 +1056,7 @@ freeRefresh.addEventListener("click", async () => {
     freeRefresh.disabled = true;
     freeModel.disabled = true;
     freeProbe.disabled = true;
-    freeStatus.textContent = "Loading the guest catalogue…";
+    freeStatus.textContent = "Loading the OpenCode Free catalogue…";
     const previous = freeModel.value;
     freeModel.replaceChildren();
     try {
@@ -1024,7 +1064,7 @@ freeRefresh.addEventListener("click", async () => {
         freeRetryAt = result.retry_at;
         freeModel.replaceChildren(...result.models.map(model => new Option(model, model)));
         if (result.models.includes(previous)) freeModel.value = previous;
-        freeStatus.textContent = result.models.length + " free models in the guest catalogue · "
+        freeStatus.textContent = result.models.length + (result.authorization === "native" ? " free models in the authorized OpenCode catalogue · " : " free models in the guest catalogue · ")
             + result.verified.length + " verified for task launches.";
     } catch (error) {
         freeStatus.textContent = error.message;
@@ -1075,12 +1115,20 @@ localField("preset-quota").addEventListener("click", async () => {
 localField("category").addEventListener("change", () => {
     localField("prepare").disabled = !canPrepareLocal(selectedLocalProject());
 });
-localField("records").addEventListener("change", async event => {
-    const taskId = event.target.value;
+async function openLocalRecord(taskId, fromNotification = false) {
     if (!taskId) return;
-    try { displayLocalTask(await request({task_id: taskId}, "/api/local/status")); }
-    catch (error) { localField("status").textContent = error.message; }
-});
+    const selected = () => localField("records").value === taskId;
+    try {
+        const task = await request({task_id: taskId}, "/api/local/status");
+        if (!selected()) return;
+        displayLocalTask(task);
+        const diffButton = localField("actions").querySelector('[data-action="diff"]');
+        if (fromNotification && !diffButton.hidden && !diffButton.disabled) diffButton.click();
+    } catch (error) {
+        if (selected()) localField("status").textContent = error.message;
+    }
+}
+localField("records").addEventListener("change", event => openLocalRecord(event.target.value));
 localField("form").addEventListener("submit", async event => {
     event.preventDefault();
     if (!canPrepareLocal(selectedLocalProject())) return;
@@ -1105,12 +1153,99 @@ localField("prepare-baseline").addEventListener("click", async event => {
     } catch (error) { localField("status").textContent = error.message; }
     finally { button.disabled = !selectedLocalProject()?.has_checks; }
 });
+function clearLocalDiff() {
+    localFingerprint = undefined;
+    localDiffPath = "";
+    localField("diff").hidden = true;
+    localField("diff").textContent = "";
+    localField("diff-tools").hidden = true;
+    localField("diff-file").replaceChildren();
+    localField("diff-copy-status").textContent = "";
+    localField("diff-scope").textContent = "";
+}
+
+function renderLocalDiff(result, path = "") {
+    localDiffPath = path;
+    const files = localField("diff-file");
+    files.replaceChildren(new Option("All changed files", ""), ...result.files.map(file => new Option(file, file)));
+    files.value = path;
+    localField("diff-tools").hidden = result.files.length < 2;
+    const taskId = localTask?.task_id ?? "";
+    const copyButton = localField("diff-copy-id");
+    if (copyButton.dataset.taskId !== taskId) {
+        localField("diff-copy-status").textContent = "";
+    }
+    copyButton.dataset.taskId = taskId;
+    copyButton.hidden = !taskId;
+    localField("diff-identity").textContent = taskId
+        ? "Task " + taskId.slice(0, 8) + " · " + result.files.length + " changed files"
+        : "";
+    localField("diff-scope").textContent = result.truncated && result.files.length >= 2
+        ? "The full diff exceeds the display limit. Decisions apply to the entire task."
+        : path ? "Decisions apply to the entire task." : "";
+    const diff = localField("diff");
+    diff.textContent = path
+        ? result.diff || "No text diff is available for this file."
+        : result.truncated ? result.diff + "\n[Diff truncated]" : result.diff;
+    diff.hidden = false;
+}
+
+localField("diff-copy-id").addEventListener("click", async event => {
+    const taskId = event.currentTarget.dataset.taskId;
+    if (!taskId || localTask?.task_id !== taskId || localField("diff-tools").hidden) return;
+    const status = localField("diff-copy-status");
+    status.textContent = "";
+    let message = "Full task ID copied.";
+    try {
+        await navigator.clipboard.writeText(taskId);
+    } catch {
+        message = "Could not copy the full task ID.";
+    }
+    if (localTask?.task_id === taskId && !localField("diff-tools").hidden) {
+        status.textContent = message;
+    }
+});
+
+localField("diff-file").addEventListener("change", async event => {
+    if (localBusy || !localTask || !localFingerprint) return;
+    const {task_id, revision} = localTask;
+    const fingerprint = localFingerprint;
+    const path = event.target.value;
+    const selected = () => localTask?.task_id === task_id && localTask.revision === revision;
+    localBusy = true;
+    refreshLocalControls();
+    try {
+        const result = await request(path ? {task_id, path} : {task_id}, "/api/local/diff");
+        if (!selected()) return;
+        if (result.fingerprint !== fingerprint) {
+            clearLocalDiff();
+            const button = localField("actions").querySelector('[data-action="diff"]');
+            button.disabled = false;
+            button.focus();
+            localField("status").textContent = "Changes updated. Open the full diff again before taking action.";
+            return;
+        }
+        renderLocalDiff(result, path);
+    } catch (error) {
+        if (!selected()) return;
+        localField("diff-file").value = localDiffPath;
+        localField("diff-scope").textContent = error.message;
+    } finally {
+        localBusy = false;
+        refreshLocalControls();
+        if (selected() && !localField("diff-tools").hidden && document.activeElement === document.body) {
+            localField("diff-file").focus();
+        }
+    }
+});
+
 localField("actions").addEventListener("click", async event => {
     const action = event.target.dataset.action;
     if (!action || !localTask) return;
     const exclusive = !["status", "cancel"].includes(action);
     if (exclusive && localBusy) return;
     const taskId = localTask.task_id;
+    const openedRevision = localTask.revision;
     const operation = localTask.model_operation;
     const body = {task_id: taskId, fingerprint: localFingerprint, operation_id: operation?.id,
                   message: localField("message").value};
@@ -1132,9 +1267,10 @@ localField("actions").addEventListener("click", async event => {
         const result = await request(body, "/api/local/" + action);
         if (localTask?.task_id !== taskId) return;
         if (action === "diff") {
+            if (localTask.revision !== openedRevision) return;
             localFingerprint = result.fingerprint;
-            localField("diff").textContent = result.diff;
-            localField("diff").hidden = false;
+            renderLocalDiff(result);
+            localField("diff").focus();
         } else if (action === "check-log") {
             const log = localField("check-log");
             const header = result.check_id + " Â· Receipt " + result.receipt_id;
@@ -1146,6 +1282,9 @@ localField("actions").addEventListener("click", async event => {
             displayLocalTask(result);
             if (action === "check") localFingerprint = result.check_receipt.fingerprint;
             if (action !== "status") await loadLocalCatalog();
+            if (action === "answer" || action === "revise") {
+                localField("status").textContent += action === "answer" ? " · Answer recorded." : " · Revision requested.";
+            }
         }
     } catch (error) { localField("status").textContent = error.message; }
     finally {

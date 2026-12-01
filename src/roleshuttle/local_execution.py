@@ -72,9 +72,9 @@ def _paths(root, patch_path, allowed):
     return set(paths)
 
 
-def _review(root, record):
+def _review(root, record, *, display_path=None):
     contract = {**record["contract"], "task_id": record["task_id"]}
-    return snapshot(root, contract, contract.get("generated_paths", ()))
+    return snapshot(root, contract, contract.get("generated_paths", ()), display_path=display_path)
 
 
 def _start(record, digest, expected_files, model_operation, before):
@@ -170,7 +170,7 @@ def paths_match(attempt, evidence):
             and observed.symmetric_difference(attempt["base_files"]) <= expected)
 
 
-def inspect_result(task_id):
+def inspect_result(task_id, *, display_path=None):
     show_task(task_id)
     home = profile_home().resolve()
     with _operation_lock(home, task_id):
@@ -178,7 +178,7 @@ def inspect_result(task_id):
         if task["phase"] not in {"applying_patch", "checking_patch", "patch_applied"}:
             raise ValueError("No local execution attempt to inspect")
         root = verify_task_worktree(home, task, clean=False)
-        evidence = _review(root, task)
+        evidence = _review(root, task, display_path=display_path)
         receipt = task["attempts"][-1].get("receipt")
         return {**evidence, "task_id": task_id, "phase": task["phase"],
                 "matches_receipt": bool(receipt and evidence["fingerprint"] == receipt["fingerprint"])}

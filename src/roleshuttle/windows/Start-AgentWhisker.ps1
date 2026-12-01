@@ -4,6 +4,14 @@ if($LASTEXITCODE){exit $LASTEXITCODE}
 $settings=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'desktop.json') -Raw|ConvertFrom-Json
 $petProfile=Join-Path $env:LOCALAPPDATA 'AgentConsole-CodeWisp'
 $exe=Join-Path $env:LOCALAPPDATA 'Programs/AgentWhisker/AgentWhisker.exe'
+Remove-Item Env:AGENTWHISKER_REVIEW_SCHEME -ErrorAction SilentlyContinue
+$reviewUrl = Join-Path $PSScriptRoot 'review-url.py'
+if (Test-Path -LiteralPath $reviewUrl) {
+    $scheme = & $settings.python -I -B $reviewUrl register
+    if (!$LASTEXITCODE -and $scheme -cmatch '^roleshuttle-review-[a-f0-9]{24}$') {
+        $env:AGENTWHISKER_REVIEW_SCHEME = $scheme
+    }
+}
 $env:AGENTWHISKER_ARCHIVE_PYTHON=$settings.python
 $env:AGENTWHISKER_ARCHIVE_LAUNCHER=Join-Path $PSScriptRoot 'desktop.py'
 $env:AGENTWHISKER_STATUS_PUBLISHER=Join-Path $PSScriptRoot 'companion-follow.py'

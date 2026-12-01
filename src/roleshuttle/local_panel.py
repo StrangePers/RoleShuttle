@@ -1,9 +1,14 @@
 """Authenticated web actions for privately stored autonomous tasks."""
 
 import asyncio
+import hashlib
+import os
+from pathlib import Path
 from datetime import datetime, timezone
 import json
 import time
+import re
+import subprocess
 
 from . import advanced_settings, go_stage, launch_routing
 from .codex_stage import native_client, subscription_limits
@@ -21,8 +26,54 @@ from .recommended import pool_pressure, project_route_reasons
 from .project_import import target_projects
 from .r28_archive import archive_card, list_archive
 
-ACTIONS = {"check-setup-status", "configure-checks", "prepare", "prepare-baseline", "launch", "status", "apply", "diff", "check", "check-baseline",
+ACTIONS = {"open-origin-terminal", "session-prepare", "session-task", "check-setup-status", "configure-checks", "prepare", "prepare-baseline", "launch", "status", "apply", "diff", "check", "check-baseline",
            "check-log", "accept", "revise", "answer", "cancel", "reconcile-go", "retry-go", "close-go", "archive-list", "archive-card", "preset-status", "free-catalog", "free-probe", "role-stage"}
+
+
+def run_local_orca(command, *args):
+    cli = Path(os.environ.get("ROLESHUTTLE_ORCA_CLI", ""))
+    if not cli.is_absolute() or not cli.is_file():
+        raise ValueError("Configure the local Orca CLI in the RoleShuttle profile")
+
+    try:
+        process = subprocess.run([str(cli), *command, "--environment", "local", *args, "--json"],
+                                 capture_output=True, timeout=12, check=True)
+        reply = json.loads(process.stdout)
+        if reply.get("ok") is True:
+            return reply["result"]
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError):
+        pass
+    raise ValueError("Could not verify the source in the local Orca CLI. Review is available here.")
+
+
+def verify_orca_context(session, checkout):
+    agent = run_local_orca(("agent", "show"), "orca_session_id:" + session)
+    places = agent.get("places")
+    if agent.get("orcaSessionId") != session or not isinstance(places, list) or len(places) != 1:
+        raise ValueError("Orca does not report a unique source session")
+    place = places[0]
+    if (not isinstance(place, dict) or place.get("hostId") != "local" or place.get("agent") != "opencode"
+            or not isinstance(place.get("worktreeId"), str) or not place["worktreeId"]):
+        raise ValueError("Expected a local Orca OpenCode session")
+    workspace = run_local_orca(("worktree", "show"), "--worktree", "id:" + place["worktreeId"]).get("worktree")
+    if (not isinstance(workspace, dict) or workspace.get("id") != place["worktreeId"] or workspace.get("hostId") != "local"
+            or not isinstance(workspace.get("path"), str) or Path(workspace["path"]).resolve() != checkout):
+        raise ValueError("The Orca session is in a different checkout")
+
+
+def open_origin_terminal(task):
+    binding = task.get("panel_input") or {}
+    terminal = binding.get("orca_terminal")
+    origin = binding.get("origin") or {}
+    checkout = task["contract"]["repository"]
+    if (not terminal or origin.get("client") != "opencode" or
+            os.path.normcase(checkout) != origin.get("checkout")):
+        raise ValueError("No source terminal is bound to this task")
+    terminals = run_local_orca(("terminal", "list"), "--worktree", "path:" + checkout)["terminals"]
+    if not any(row.get("handle") == terminal and row.get("executionHostId") == "local" for row in terminals):
+        raise ValueError("The source terminal is closed or unavailable in this checkout. Review is available here.")
+    run_local_orca(("terminal", "switch"), "--terminal", terminal)
+    return {"task_id": task["task_id"], "opened": True}
 
 
 def model_route(models=None):
@@ -134,7 +185,43 @@ def action(name, request):
         return list_archive()
     if name == "archive-card":
         return archive_card(request.get("task_id"))
-    if name == "prepare":
+    expected_project = None
+    origin = None
+    if name in {"session-task", "session-prepare"}:
+        session = request.get("session")
+        checkout = request.get("checkout")
+        if (not isinstance(session, str) or not 1 <= len(session) <= 256 or
+                not isinstance(checkout, str) or not Path(checkout).is_absolute()):
+            raise ValueError("Expected a session and absolute checkout")
+        root = Path(checkout).resolve()
+        origin = {"client": "opencode", "session": session, "checkout": os.path.normcase(str(root))}
+        key = "oc-" + hashlib.sha256(json.dumps(origin, sort_keys=True).encode()).hexdigest()
+        if name == "session-task":
+            with database() as db:
+                row = db.execute("SELECT record FROM tasks WHERE request_id=?", (key,)).fetchone()
+            record = json.loads(row[0]) if row else {}
+            if (record.get("panel_input") or {}).get("origin") != origin:
+                raise ValueError("No RoleShuttle task bound to this session and checkout")
+            return {"task_id": record["task_id"]}
+        with database() as db:
+            project = load_project(db, request.get("project_id"))
+        if Path(project["repository"]) != root:
+            raise ValueError("Session checkout differs from registered project")
+        terminal = request.get("orca_terminal")
+        if terminal is not None and (not isinstance(terminal, str) or not re.fullmatch(
+                r"term_[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", terminal)):
+            raise ValueError("Invalid Orca terminal handle")
+        orca_session = request.get("orca_session_id")
+        if orca_session is not None and (not isinstance(orca_session, str) or not re.fullmatch(
+                r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", orca_session)):
+            raise ValueError("Invalid local Orca session ID")
+        if request.get("verify_orca_context") is True:
+            if orca_session is None:
+                raise ValueError("No Orca session ID supplied by the OpenCode context")
+            verify_orca_context(orca_session, root)
+        expected_project = (root, project["revision"])
+        request = {**request, "request_id": key}
+    if name in {"prepare", "session-prepare"}:
         prompt = request.get("prompt")
         if not isinstance(prompt, str) or not prompt.strip() or len(prompt.encode("utf-8")) > 16_384:
             raise ValueError("Supply approved instructions and excerpts up to 16 KiB")
@@ -165,10 +252,12 @@ def action(name, request):
             raise ValueError("The project does not authorize any saved model route")
         contract = {key: request.get(key) for key in ("project_id", "title", "allowed_paths")}
         return prepare_task({**contract, "mode": "write", "allow_extra_usage": False},
-                            request_id=request.get("request_id"),
+                            request_id=request.get("request_id"), expected_project=expected_project,
                             panel_input={"prompt": prompt, "assignment": request["assignment"],
                                          "advanced_revision":advanced["revision"],"category":category,"launch_mode":mode,
-                                         "candidates":candidates})
+                                         "candidates":candidates, **({"origin": origin} if origin else {}),
+                                         **({"orca_terminal": terminal} if origin and terminal else {}),
+                                         **({"orca_session_id": orca_session} if origin and orca_session else {})})
     if name == "prepare-baseline":
         project_id = request.get("project_id")
         with database() as db:
@@ -187,12 +276,14 @@ def action(name, request):
         return read_check_log(task_id, request.get("receipt_id"), request.get("check_id"))
     task = show_task(task_id)
     fingerprint = request.get("fingerprint")
+    if name == "open-origin-terminal":
+        return open_origin_terminal(task)
     if name == "status":
         return task
     if name == "apply":
         return execute_patch(task_id)
     if name == "diff":
-        return inspect_result(task_id)
+        return inspect_result(task_id, display_path=request.get("path"))
     if name == "check":
         return check_task(task_id, fingerprint)
     if name == "check-baseline":
@@ -200,7 +291,7 @@ def action(name, request):
             create_worktree(task_id)
         return check_baseline(task_id)
     if name == "accept":
-        return accept_task(task_id, fingerprint, proof=request.get("proof"))
+        return accept_task(task_id, fingerprint, proof=request.get("proof"), expected_check_run=request.get("check_run_id"))
     if name == "cancel":
         return cancel_model(task_id, request.get("operation_id"))
     if name == "reconcile-go":

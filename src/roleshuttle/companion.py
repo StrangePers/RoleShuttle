@@ -42,6 +42,43 @@ def task_state(report):
     raise ValueError("Unrecognized task status")
 
 
+def desktop_task_row(record, index, now):
+    """Project one local task into the desktop publisher's rolling activity window."""
+    status = record["status"]
+    owner_wait = record.get("owner_decision_pending") is True
+    if index >= 4 and not owner_wait and status not in {"running", "waiting"}:
+        return None
+    if record.get("active") is False and not owner_wait:
+        if record.get("phase") == "model_unsettled" or record.get("requires_reconciliation") is True:
+            return None
+        if status == "review" and record.get("phase") == "patch_applied":
+            status = "completed"
+
+    finished = status in {"accepted", "completed", "cancelled", "closed_manually"}
+    terminal = finished or status in {"failed", "rejected"}
+    updated = record.get("updated_at") if terminal else now.isoformat()
+    if terminal and (not updated or (not owner_wait and now - datetime.fromisoformat(updated) > timedelta(minutes=20))):
+        return None
+
+    if owner_wait or status == "waiting":
+        state = "waiting"
+    elif finished:
+        state = "review"
+    else:
+        state = task_state(record)
+        if state == "waiting":
+            return None
+        if state == "idle":
+            state = "review"
+
+    row = {"id": record["task_id"], "source": "roleshuttle", "title": record["contract"]["title"],
+           "state": state, "updatedAt": updated}
+    orca_session = (record.get("panel_input") or {}).get("orca_session_id")
+    if orca_session:
+        row["orcaSessionId"] = orca_session
+    return row
+
+
 def report_snapshot(reports):
     """Project only status and validated task identities from an explicit snapshot."""
     items = []

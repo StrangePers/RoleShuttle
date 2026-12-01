@@ -1,0 +1,115 @@
+﻿"""Serve the controller-selected local task over MCP stdio."""
+import argparse
+import asyncio
+from http.client import HTTPConnection, HTTPException
+import json
+from pathlib import Path
+import re
+
+from mcp.server import MCPServer
+from mcp.server.mcpserver import Context
+from mcp.server.mcpserver.exceptions import ToolError
+
+
+def task_server(descriptor, task_id, *, client_acceptance=False):
+    if not descriptor.is_absolute() or not re.fullmatch("[0-9a-f]{32}", task_id):
+        raise ValueError("Expected an absolute desktop descriptor and a local task ID")
+    server = MCPServer("roleshuttle")
+
+    def request(action, **fields):
+        port = json.loads(descriptor.read_text(encoding="utf-8-sig"))["port"]
+        token = json.loads(descriptor.with_name("panel.cap").read_bytes())["token"]
+        if type(port) is not int or not 1 <= port <= 65535:
+            raise ToolError("Invalid RoleShuttle port")
+        conn = HTTPConnection("127.0.0.1", port, timeout=300)
+        try:
+            conn.request("POST", "/api/local/" + action, json.dumps({"task_id": task_id, **fields}),
+                         {"Origin": f"http://127.0.0.1:{port}", "Authorization": "Bearer " + token,
+                          "Content-Type": "application/json"})
+            response = conn.getresponse()
+            value = json.loads(response.read())
+        except (OSError, HTTPException, ValueError) as error:
+            raise ToolError("Unconfirmed response. Inspect task status before retrying.") from error
+        finally:
+            conn.close()
+        if response.status != 200:
+            raise ToolError(value.get("error", "RoleShuttle request failed"))
+        if value.get("task_id") != task_id:
+            raise ToolError("Task identity mismatch")
+        return value
+
+    def summary(record):
+        operation = record.get("model_operation") or {}
+        result = {key: record[key] for key in ("task_id", "phase", "status", "revision")}
+        origin = (record.get("panel_input") or {}).get("origin") or {}
+        if origin.get("client") == "opencode" and isinstance(origin.get("session"), str):
+            result["source_session"] = {"client": "opencode", "session": origin["session"]}
+        result["operation_id"] = operation.get("id")
+        if record["phase"] == "waiting_model_input":
+            result["question"] = operation.get("question")
+        if record.get("acceptance"):
+            result["acceptance"] = {key: record["acceptance"][key]
+                                    for key in ("fingerprint", "check_run_id", "accepted_at")}
+        return result
+
+    @server.tool()
+    def task_status() -> dict:
+        """Read the selected task, its pending question or its acceptance receipt."""
+        return summary(request("status"))
+
+    @server.tool()
+    def task_diff(path: str | None = None) -> dict:
+        """Read the reviewed patch and its exact fingerprint."""
+        value = request("diff", path=path)
+        return {key: value[key] for key in ("task_id", "files", "diff", "fingerprint", "reviewable", "matches_receipt", "truncated")}
+
+    @server.tool()
+    def answer_question(operation_id: str, message: str) -> dict:
+        """Return an answer to the specific pending question."""
+        return summary(request("answer", operation_id=operation_id, message=message))
+
+    @server.tool()
+    def request_revision(fingerprint: str, message: str) -> dict:
+        """Send a correction against the reviewed version through the task's existing route."""
+        return summary(request("revise", fingerprint=fingerprint, message=message))
+
+    if client_acceptance:
+        @server.tool()
+        async def request_acceptance(fingerprint: str, ctx: Context) -> dict:
+            """Ask the client for explicit approval of a reviewed and checked task version."""
+            task = await asyncio.to_thread(request, "status")
+            receipt = task.get("check_receipt") or {}
+            if not receipt.get("passed") or receipt.get("fingerprint") != fingerprint:
+                raise ToolError("Passing checks for the reviewed fingerprint are required")
+            if (task.get("acceptance") or {}).get("fingerprint") == fingerprint:
+                return summary(task)
+            if task["contract"].get("acceptance_mode") == "project":
+                raise ToolError("Complete the registered project acceptance workflow with its proof")
+            try:
+                decision = await ctx.request_context.session.elicit_form(
+                    message=f"Accept task {task_id}? Reviewed fingerprint: {fingerprint}. Passed check run: {receipt['id']}.",
+                    requested_schema={"type":"object", "properties":{
+                        "approve":{"type":"boolean", "title":"Accept this checked version"}}, "required":["approve"]},
+                    related_request_id=ctx.request_id)
+            except Exception as error:
+                raise ToolError("Confirmation unavailable. The review card can accept this task.") from error
+            if decision.action != "accept" or (decision.content or {}).get("approve") is not True:
+                return {"task_id":task_id, "decision":"not_accepted"}
+            result = await asyncio.to_thread(request, "accept", fingerprint=fingerprint, check_run_id=receipt["id"])
+            return summary(result)
+
+    return server
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--desktop", required=True, type=Path)
+    parser.add_argument("--task", required=True)
+    parser.add_argument("--client-acceptance", action="store_true",
+                        help="Trust this selected client to present an explicit acceptance dialog")
+    args = parser.parse_args()
+    task_server(args.desktop, args.task, client_acceptance=args.client_acceptance).run(transport="stdio")
+
+
+if __name__ == "__main__":
+    main()
