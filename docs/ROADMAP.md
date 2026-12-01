@@ -303,3 +303,17 @@ Independent RoleShuttle review `rs-2b5947883901470eb02e19a324c7e19d`
 approved the two-file diff on Kimi K3.1 Pro through Go Plus at zero balance
 cost. The patch is in the RoleShuttle branch for a native Orca verification
 on a candidate runtime.
+
+The working Windows desktop now runs `rs07.4` from `a81f68b`. Deployment
+preserved 104 tasks and seven protected database hashes. The installed
+MCP read the original pending question; Go remained configured with Extra
+Usage off. The prior runtime is available for rollback.
+
+Pilot `2410d7ea` replayed the independently reviewed two-file correction
+in a disposable checkout. After the OpenCode transport restarted, the
+same native Orca tab `88912cef` read the exact diff and opened the review
+card. The owner's acceptance at `2026-12-01T18:17:10.690891Z` matched
+fingerprint `ab73504e00d261333d0d0d82260e913889f85de7982305b86c7b8a1756bc638f`
+and passing check `0de10ae171784aedb052a55f955dde9a`. The remaining
+live gate is generation and checks of a fresh Go fallback correction
+from that native surface.
