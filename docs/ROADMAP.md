@@ -428,3 +428,22 @@ RS diagnosis `rs-a02a77785aec4d2097047933ebddd058` confirmed the evidence
 needed from the exact clone: VM state, all eight NIC modes, and inherited
 machine shares. The host requires an authorized VirtualBox inventory
 before repair or retry. No acceptance receipt exists.
+
+2 December 2026. The live Ubuntu pilot `e0429a64` passed after a temporary
+maintenance window. The blocked original clone was absent. The dispatcher
+retired an intervening failed run, then the final clone `ba928875` booted at
+3072 MiB with all eight NICs off and no visible shares. Enrollment
+`aa174b9a` attached only the dedicated Host-only channel. The first manager
+process exited after the acknowledged launch; a different process resumed
+the same UUID and collected a real guest-generated diff and exit code 0.
+The executable and returned diff each have their own SHA-256.
+
+RS review `rs-bc843dff3f8d4ccbb9e4c7a4e94505b0` approved the bounded
+pilot on Go Plus with zero balance cost. RoleShuttle accepted task
+`4e8a31c1`, apply attempt `dc6fbc6c`, with passing check `7c5d24dd` and
+the exact fingerprint `6d822c7065da7f4dd1442a0c2820b34f769003f9e7eb088f8316f475d5c0b2ea`.
+BenchFlock confirmed clone, relay and Host-only adapter deletion.
+VirtualBox readback matched the original `Portable-OpenCode` definition
+field for field. The pilot used the dispatcher smoke UUID and enrollment
+job with a controlled one-file project. A production adapter that binds
+the separate BenchFlock manager job journal to RoleShuttle remains open.
