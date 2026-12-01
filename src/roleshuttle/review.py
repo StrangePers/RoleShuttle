@@ -8,6 +8,8 @@ import re
 import stat
 import subprocess
 import threading
+from contextlib import ExitStack
+from tempfile import TemporaryFile
 
 from .scope import check_scope, safe_path as _safe_path
 
@@ -70,13 +72,19 @@ def _display_diff(name, old, new):
     return prefix + part, endings
 
 
-def _git(root, *args, limit=MAX_FILE_BYTES):
+def _git(root, *args, limit=MAX_FILE_BYTES, input_data=None):
     """Bound output even for a hostile repository, disabling external diff hooks."""
-    process = subprocess.Popen(
-        ['git', '-c', 'safe.directory=' + str(root), '-c', 'core.quotePath=false',
-         '-C', str(root), *args], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-        env={key: value for key, value in os.environ.items() if not key.upper().startswith("GIT_")},
-        creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    with ExitStack() as stack:
+        input_stream = None
+        if input_data is not None:
+            input_stream = stack.enter_context(TemporaryFile())
+            input_stream.write(input_data)
+            input_stream.seek(0)
+        process = subprocess.Popen(
+            ['git', '-c', 'safe.directory=' + str(root), '-c', 'core.quotePath=false',
+             '-C', str(root), *args], stdin=input_stream, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            env={key: value for key, value in os.environ.items() if not key.upper().startswith("GIT_")},
+            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
     chunks = []
     size = 0
     overflow = threading.Event()
@@ -158,7 +166,57 @@ def _generated(root, contract, values, *, diff_limit=None):
     return paths
 
 
-def snapshot(root, contract, generated_paths=()):
+def _batch_base_blobs(root, oids):
+    """Read only prevalidated base blobs, with the original per-file and total bounds."""
+    oids = sorted(set(oids))
+    if len(oids) < 2 or any(not re.fullmatch(r'[a-f0-9]{40}|[a-f0-9]{64}', oid) for oid in oids):
+        return {}
+    request = ''.join(oid + '\n' for oid in oids).encode('ascii')
+    try:
+        headers = _git(root, 'cat-file', '--batch-check', input_data=request, limit=len(oids) * 100).splitlines()
+        if len(headers) != len(oids):
+            return {}
+        sizes = []
+        for oid, header in zip(oids, headers):
+            fields = header.split()
+            if len(fields) != 3 or fields[:2] != [oid.encode('ascii'), b'blob'] or not fields[2].isdigit():
+                return {}
+            sizes.append(int(fields[2]))
+        # The response is buffered, so a batch uses the byte budget of one blob.
+        total_size = sum(sizes)
+        if total_size > MAX_FILE_BYTES:
+            return {}
+        output = _git(root, 'cat-file', '--batch', input_data=request,
+                      limit=total_size + len(oids) * 101)
+        blobs = {}
+        offset = 0
+        for oid, header, size in zip(oids, headers, sizes):
+            prefix = header + b'\n'
+            start = offset + len(prefix)
+            end = start + size
+            if not output.startswith(prefix, offset) or output[end:end + 1] != b'\n':
+                return {}
+            blobs[oid] = output[start:end]
+            offset = end + 1
+        return blobs if offset == len(output) else {}
+    except (OSError, ValueError):
+        # Keep the existing per-blob path, including its diagnostics and bounds.
+        return {}
+
+
+def _review_target(root, name, generated, allowed_paths):
+    try:
+        value = _safe_path(name)
+        path = _inside(root, value)
+    except (ValueError, OSError, RuntimeError) as exc:
+        return name, None, {'path': name, 'invalid': True}, [name + ': ' + str(exc)]
+    if any(value.startswith(prefix) for prefix in generated):
+        return None
+    scope = check_scope(root, [value], allowed_paths)
+    return value, path, {'path': value, 'outside_scope': True} if scope else None, scope
+
+
+def snapshot(root, contract, generated_paths=(), *, display_path=None):
     """Inspect actual bytes, never paths or PASS supplied by a worker/browser."""
     diff_limit = _review_diff_limit()
     supplied_root = Path(root).absolute()
@@ -194,34 +252,39 @@ def snapshot(root, contract, generated_paths=()):
     if any(record and (record[:1].islower() or record[:1] == b'S') for record in flags.split(b'\0')):
         violations.append('Git index hides tracked files with assume-unchanged/skip-worktree flags')
     files, manifests, diff_parts, line_endings = [], [], [], []
+    names = sorted(changed)
+    base_oids = []
+    for name in names:
+        target = _review_target(root, name, generated, contract['allowed_paths'])
+        if target is not None and not target[3]:
+            metadata = base_modes.get(target[0])
+            if metadata and metadata[1] == 'blob':
+                base_oids.append(metadata[2])
+    base_blobs = _batch_base_blobs(root, base_oids)
     total = 0
     diff_bytes = 0
     total_diff_bytes = 0
     truncated = False
-    for name in sorted(changed):
-        try:
-            value = _safe_path(name)
-            path = _inside(root, value)
-        except (ValueError, OSError, RuntimeError) as exc:
-            files.append(name)
-            manifests.append({'path':name, 'invalid':True})
-            violations.append(name + ': ' + str(exc))
+    for name in names:
+        target = _review_target(root, name, generated, contract['allowed_paths'])
+        if target is None:
             continue
-        if any(value.startswith(prefix) for prefix in generated):
-            continue
+        value, path, rejected, reasons = target
         files.append(value)
-        scope = check_scope(root, [value], contract['allowed_paths'])
-        if scope:
-            violations.extend(scope)
-            manifests.append({'path':value, 'outside_scope':True})
-            continue  # never read/display unauthorized file contents
+        if rejected is not None:
+            manifests.append(rejected)
+            violations.extend(reasons)
+            continue
         metadata = base_modes.get(value)
         if metadata and metadata[1] != 'blob':
             violations.append(value + ': non-blob Git entries are unsupported')
             manifests.append({'path':value, 'unsupported':True})
             continue
         try:
-            prior = _git(root, 'cat-file', 'blob', metadata[2]) if metadata else b''
+            prior = b''
+            if metadata:
+                oid = metadata[2]
+                prior = base_blobs[oid] if oid in base_blobs else _git(root, 'cat-file', 'blob', oid)
             current = b''
             mode = None
             if path.exists():
@@ -255,13 +318,18 @@ def snapshot(root, contract, generated_paths=()):
                 line_endings.append(endings)
             encoded = part.encode('utf-8')
             total_diff_bytes += len(encoded)
+            if display_path == value and len(encoded) <= diff_limit:
+                diff_parts.append(part)
             if diff_bytes + len(encoded) > diff_limit:
                 truncated = True
                 continue
-            diff_parts.append(part)
+            if display_path is None:
+                diff_parts.append(part)
             diff_bytes += len(encoded)
         except (OSError, ValueError, UnicodeError) as exc:
             violations.append(value + ': ' + str(exc))
+    if display_path is not None and display_path not in files:
+        raise ValueError("Path is outside the changed file list")
     if contract.get('mode') == 'read' and files:
         violations.append('read-only task changed files')
     if truncated:

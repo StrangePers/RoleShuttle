@@ -165,13 +165,15 @@ def verify_project_proof(proof, task, attempt_id, fingerprint, requirements, tar
     return proof
 
 
-def accept_task(task_id, fingerprint, *, proof=None):
+def accept_task(task_id, fingerprint, *, proof=None, expected_check_run=None):
     show_task(task_id)
     home = profile_home().resolve()
     with _operation_lock(home, task_id):
         task = show_task(task_id)
         target, attempt_id = approved_result(home, task, fingerprint)
         receipt = task.get("check_receipt")
+        if expected_check_run is not None and (receipt or {}).get("id") != expected_check_run:
+            raise ValueError("The confirmed check run has changed. Review the current checks.")
         if (not receipt or receipt.get("passed") is not True or receipt["fingerprint"] != fingerprint
                 or receipt["attempt_id"] != attempt_id
                 or receipt["project_revision"] != task["contract"]["project_revision"]):

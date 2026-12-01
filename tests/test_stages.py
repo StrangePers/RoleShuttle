@@ -12,7 +12,7 @@ import unittest
 from unittest.mock import patch
 
 from roleshuttle.cli import main
-from roleshuttle.companion import publish_sources
+from roleshuttle.companion import desktop_task_row, publish_sources
 from roleshuttle.profile import write_json
 from roleshuttle.stages import read_stage, run_stage
 
@@ -25,6 +25,31 @@ class StageTests(unittest.TestCase):
         env = patch.dict("os.environ", {"ROLESHUTTLE_HOME": str(self.root)})
         env.start()
         self.addCleanup(env.stop)
+
+
+    def test_desktop_companion_distinguishes_owner_questions_from_generic_waiting(self):
+        now = datetime(2026, 11, 30, tzinfo=timezone.utc)
+        record = {"task_id": "a" * 32, "contract": {"title": "Review"}, "active": False}
+        for fields in ({"status": "planned"}, {"status": "needs_review", "phase": "model_unsettled"},
+                       {"status": "needs_review", "requires_reconciliation": True}):
+            self.assertIsNone(desktop_task_row({**record, **fields}, 0, now))
+        bound = {**record, "status": "planned", "owner_decision_pending": True,
+                 "panel_input": {"orca_session_id": "12345678-1234-4234-8234-123456789012", "private": "omit"}}
+        row = desktop_task_row(bound, 150, now)
+        self.assertEqual(row, {"id": record["task_id"], "source": "roleshuttle", "title": "Review",
+                               "state": "waiting", "updatedAt": now.isoformat(),
+                               "orcaSessionId": bound["panel_input"]["orca_session_id"]})
+
+    def test_desktop_companion_keeps_result_transition_time_and_expires_old_results(self):
+        now = datetime(2026, 11, 30, tzinfo=timezone.utc)
+        recent = (now - timedelta(minutes=5)).isoformat()
+        record = {"task_id": "a" * 32, "contract": {"title": "Review"}, "active": False,
+                  "phase": "patch_applied", "status": "review", "updated_at": recent}
+        row = desktop_task_row(record, 0, now)
+        self.assertEqual((row["state"], row["updatedAt"]), ("review", recent))
+        self.assertIsNone(desktop_task_row(record, 4, now))
+        self.assertIsNone(desktop_task_row(record, 0, now + timedelta(minutes=21)))
+        self.assertEqual(desktop_task_row({**record, "status": "waiting"}, 150, now)["state"], "waiting")
 
     def test_two_running_stages_keep_distinct_receipts(self):
         started = Barrier(3)

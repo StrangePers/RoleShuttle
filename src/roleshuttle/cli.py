@@ -24,6 +24,7 @@ from .profile import profile_home, runtime_command
 from .project_import import import_projects, preview_projects, project_readiness
 from .recommended import preview_snapshot
 from .review import snapshot
+from .review_pilot import add_arguments as add_review_pilot_arguments, pilot_report, record_observation
 from .skill import CLIENT_DIRS, install
 from .stages import read_stage, run_stage
 
@@ -169,6 +170,7 @@ def main(argv=None):
     apply_model.add_argument("id")
     inspect = task_actions.add_parser("review", help="Inspect the current diff and compare it with the stored receipt")
     inspect.add_argument("id")
+    inspect.add_argument("--path", help="Display one changed file and retain the whole-task fingerprint")
     recover = task_actions.add_parser("reconcile-execution", help="Bind an interrupted attempt to an inspected result")
     recover.add_argument("id")
     recover.add_argument("--fingerprint", required=True)
@@ -183,9 +185,13 @@ def main(argv=None):
     recover_checks.add_argument("id")
     recover_checks.add_argument("--fingerprint", required=True)
     recover_checks.add_argument("--confirm-checks-stopped", action="store_true")
+    add_review_pilot_arguments(commands)
     args = parser.parse_args(argv)
     try:
-        if args.action == "preset":
+        if args.action == "review-pilot":
+            result = pilot_report() if args.pilot_action == "report" else record_observation(args)
+            print(json.dumps(result, indent=2))
+        elif args.action == "preset":
             presets = json.loads(files("roleshuttle").joinpath("presets.json").read_text(encoding="utf-8"))
             if args.name is None:
                 if args.role is not None or args.lane is not None:
@@ -310,7 +316,7 @@ def main(argv=None):
             elif args.local_task_action == "execute":
                 result = execute_patch(args.id, args.patch)
             elif args.local_task_action == "review":
-                result = inspect_result(args.id)
+                result = inspect_result(args.id, display_path=args.path)
             elif args.local_task_action == "reconcile-execution":
                 result = reconcile_patch(args.id, args.fingerprint, confirm_git_stopped=args.confirm_git_stopped)
             elif args.local_task_action == "check":

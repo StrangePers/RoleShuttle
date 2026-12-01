@@ -392,8 +392,11 @@ class LocalExecutionTests(unittest.TestCase):
         self.assertEqual(attempt["model_operation_id"], saved["model_operation"]["id"])
         self.assertEqual(execute_patch(task_id), applied)
         fingerprint = attempt["receipt"]["fingerprint"]
-        self.assertTrue(check_task(task_id, fingerprint)["check_receipt"]["passed"])
-        self.assertEqual(accept_task(task_id, fingerprint)["status"], "accepted")
+        receipt = check_task(task_id, fingerprint)["check_receipt"]
+        self.assertTrue(receipt["passed"])
+        with self.assertRaisesRegex(ValueError, "confirmed check run has changed"):
+            accept_task(task_id, fingerprint, expected_check_run="previous-run")
+        self.assertEqual(accept_task(task_id, fingerprint, expected_check_run=receipt["id"])["status"], "accepted")
         self.assertEqual((self.repo / "src/allowed.txt").read_bytes(), b"before\n\n")
 
     def test_answer_binds_question_and_runs_under_the_same_task(self):

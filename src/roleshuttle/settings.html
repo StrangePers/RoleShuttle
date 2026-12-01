@@ -17,14 +17,25 @@
   #routing-result { overflow-wrap: anywhere; }
   #routing-result li { margin-block: .25rem; }
   #console-diff, #local-diff, #local-check-log, #archive-receipts, #archive-diff { overflow: auto; max-height: 32rem; padding: 1rem; border: 1px solid gray; }
-  #console-review, #local-id { overflow-wrap: anywhere; }
+  #console-review, #local-id, #local-origin { overflow-wrap: anywhere; }
   :focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
   @media (max-width: 700px) { .row { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   @media (max-width: 350px) { .row { grid-template-columns: 1fr; } }
+  .task-card main > :not(#local-tasks) { display: none; }
+  .task-card #local-tasks > :is(form, label, p:not(#local-status)) { display: none; }
+  .task-card #local-tasks { max-width: 56rem; margin: auto; }
+  #local-diff-tools { margin-block: .85rem; }
+  #local-diff-tools label { justify-items: start; }
+  #local-diff-file { width: min(100%, 36rem); box-sizing: border-box; }
+  #local-diff-scope { margin: .4rem 0 0; font-size: .9rem; }
+  #local-diff-scope:empty { display: none; }
+  .task-card #local-diff { border-radius: .4rem; line-height: 1.45; max-height: 55vh; }
+  .task-card textarea { font: inherit; max-width: 100%; }
 </style>
 <main>
   <h1>Model settings</h1>
   <section id="local-tasks" aria-labelledby="local-title" hidden>
+    <button type="button" id="local-show-panel" hidden>Open full panel</button>
     <h2 id="local-title">Autonomous RoleShuttle tasks</h2>
     <p>Extra Usage is off. <span id="local-model"></span> <a id="local-history" hidden>Agent Console r28 history</a></p>
     <form id="local-registration-form">
@@ -58,7 +69,7 @@
           </select></label>
           <details>
             <summary>OpenCode Free catalogue</summary>
-            <p>Refresh checks the guest catalogue without calling a model. A successful test enables that model for new Free only tasks.</p>
+            <p>Refresh checks the catalogue without calling a model. A successful test enables that model for new Free only tasks.</p>
             <button type="button" id="local-free-refresh">Refresh free models</button>
             <label>Guest model <select id="local-free-model" disabled></select></label>
             <button type="button" id="local-free-probe" disabled>Send a test request</button>
@@ -79,6 +90,7 @@
     <p id="local-status" role="status"></p>
     <div id="local-controls" hidden>
       <p id="local-id"></p>
+      <p id="local-origin" hidden><span></span> <button type="button" id="local-open-origin" hidden>Return to Orca terminal</button></p>
       <p id="local-question"></p>
       <p id="local-route" role="status"></p>
       <p id="local-go-request" hidden>
@@ -133,7 +145,18 @@
         <button type="button" data-action="revise" hidden>Request revision</button>
         <button type="button" data-action="accept" hidden>Accept result</button>
       </div>
-      <pre id="local-diff" hidden></pre>
+      <div id="local-review-diff">
+        <div id="local-diff-tools" hidden>
+          <label>Changed files
+            <select id="local-diff-file" aria-controls="local-diff" aria-describedby="local-diff-scope"></select>
+          </label>
+          <p id="local-diff-identity"></p>
+          <button id="local-diff-copy-id" type="button" hidden>Copy full task ID</button>
+          <p id="local-diff-copy-status" role="status"></p>
+          <p id="local-diff-scope" role="status"></p>
+        </div>
+        <pre id="local-diff" aria-label="Task diff" tabindex="-1" hidden></pre>
+      </div>
       <pre id="local-check-log" tabindex="0" hidden></pre>
     </div>
   </section>

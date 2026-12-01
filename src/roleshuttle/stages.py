@@ -2,6 +2,7 @@
 
 from datetime import datetime, timedelta, timezone
 import json
+import os
 import re
 from uuid import uuid4
 
@@ -28,6 +29,11 @@ def run_stage(kind, call, *, record, outcome):
     path = stage_path(stage_id)
     entry = {"id": stage_id, "kind": kind, "state": "running",
              "updatedAt": datetime.now(timezone.utc).isoformat()}
+    parent = os.environ.get("ROLESHUTTLE_PARENT_TASK_ID")
+    if parent:
+        from .local_tasks import show_task
+        show_task(parent)
+        entry["parent_id"] = parent
     write_json(path, entry)
     try:
         result = call()
@@ -51,7 +57,9 @@ def stage_items(now):
                 continue
             if state == "running" and now - updated > timedelta(minutes=10):
                 state = "failed"
-            yield {"id": path.stem, "source": "roleshuttle", "state": state,
+            parent = entry.get("parent_id")
+            relation = {"parentId": parent} if isinstance(parent, str) and re.fullmatch("[0-9a-f]{32}", parent) else {}
+            yield {**relation, "id": path.stem, "source": "roleshuttle", "state": state,
                    "updatedAt": entry["updatedAt"]}
         except (ValueError, OSError, KeyError, TypeError):
             continue

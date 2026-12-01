@@ -10,7 +10,7 @@ def install(desktop):
     if not all((desktop / name).is_file() for name in ("desktop.json", "desktop.py", "Start.ps1")):
         raise ValueError("Expected an existing RoleShuttle Windows desktop installation")
     resources = files("roleshuttle").joinpath("windows")
-    for name in ("companion-follow.py", "Start-AgentWhisker.ps1"):
+    for name in ("companion-follow.py", "Start-AgentWhisker.ps1", "review-url.py", "Review-Pilot.ps1"):
         payload = resources.joinpath(name).read_bytes()
         target = desktop / name
         if target.exists() and target.read_bytes() == payload:

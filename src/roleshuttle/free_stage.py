@@ -185,6 +185,19 @@ class OpenCodeFreeLimit(ValueError):
 
 
 def bridge(action, **values):
+    from . import native_opencode_free
+
+    if native_opencode_free.enabled():
+        if action == "guest_catalog":
+            return native_opencode_free.catalog()
+        model = values.get("model", "")
+        if model.startswith("opencode/"):
+            if action == "authorize":
+                if model not in native_opencode_free.catalog():
+                    raise ValueError("Exact zero-price OpenCode Free model is unavailable")
+                return True
+            if action == "complete":
+                return native_opencode_free.complete(model, values["prompt"])
     release = os.environ.get("ROLESHUTTLE_FREE_ADAPTER_ROOT")
     if not release:
         raise ValueError("The local free adapter bridge is not configured")
@@ -267,5 +280,8 @@ class FreeStage:
             remember_guest_limit(model, limit)
             raise
         status = "needs_input" if text.startswith("QUESTION:") else "returned"
-        return {"model": model, "effort": None, "status": status,
+        from . import native_opencode_free
+        usage = ({"cost": 0, "auth_source": "native_opencode"}
+                 if model.startswith("opencode/") and native_opencode_free.enabled() else None)
+        return {"model": model, "effort": None, "status": status, "usage": usage,
                 "result": text.removeprefix("QUESTION:").strip() if status == "needs_input" else text}
