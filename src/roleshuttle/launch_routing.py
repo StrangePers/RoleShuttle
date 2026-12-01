@@ -112,6 +112,18 @@ def eligible(candidate, project):
             and candidate["provider"] in project.get("automatic_cloud", []))
 
 
+def go_fallback_candidates(candidates, selected):
+    """Return the later saved models on the same subscription."""
+    after_selected = False
+    for candidate in candidates:
+        if (after_selected and candidate["provider"] == "opencode_go"
+                and candidate["model"] != selected["model"]
+                and not candidate["model"].endswith(("-free", ":free"))):
+            yield candidate
+        if all(candidate[field] == selected[field] for field in ("route", "provider", "model", "effort")):
+            after_selected = True
+
+
 def choose(candidates, project, observe, *, existing=None, recommended=False, pressure=None):
     """Only the callback's metadata requests are allowed here."""
     if existing:

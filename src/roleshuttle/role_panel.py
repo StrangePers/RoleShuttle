@@ -23,8 +23,8 @@ def run_role(request, codex_snapshot):
     with database() as db:
         project = load_project(db, request.get("project_id"))
     advanced = advanced_settings.read()
-    settings = model_settings.read_settings()["settings"]
-    primary = settings["roles"].get(role)
+    settings = model_settings.read_settings()
+    primary = settings["settings"]["roles"].get(role)
     if not primary:
         raise ValueError("Save a model assignment for this role")
     assignments = [primary, *model_settings.effective_fallbacks(
@@ -55,25 +55,43 @@ def run_role(request, codex_snapshot):
         native.check_model(row["model"])
         return native
 
-    selected, stage, skipped = launch_routing.choose(rows, project, observe)
-    with database() as db:
-        if load_project(db, project["id"])["revision"] != project["revision"]:
-            raise ValueError("Project changed during model admission")
-    if advanced_settings.read()["revision"] != advanced["revision"]:
-        raise ValueError("Advanced settings changed during model admission")
+    def verify_admission():
+        with database() as db:
+            if load_project(db, project["id"])["revision"] != project["revision"]:
+                raise ValueError("Project changed during model admission")
+        if advanced_settings.read()["revision"] != advanced["revision"]:
+            raise ValueError("Advanced settings changed during model admission")
+        if model_settings.read_settings()["revision"] != settings["revision"]:
+            raise ValueError("Role assignments changed during model admission")
 
-    def invoke():
-        if selected["provider"] == "codex":
-            result = asyncio.run(codex_stage(role, prompt, model=selected["model"], effort=selected["effort"]))
+    selected, stage, skipped = launch_routing.choose(rows, project, observe)
+    verify_admission()
+
+    def invoke(save_progress):
+        route, executor = selected, stage
+        rejected = skipped
+        failure = {}
+        if route["provider"] == "codex":
+            result = asyncio.run(codex_stage(role, prompt, model=route["model"], effort=route["effort"]))
         else:
-            stage.authorize()
             body = ROLE_TASKS[role] + (
                 " Use only the supplied material. Return a text result. "
                 "If a requirement is missing, return one line starting with QUESTION:.\n\n"
             ) + prompt
-            result = stage.complete(uuid4().hex, selected["model"], body)
-        return {**result, "role": role, "provider": selected["provider"], "route": selected["route"],
-                "skipped_routes": skipped, "allow_extra_usage": False}
+            executor.authorize()
+            try:
+                result = executor.complete(uuid4().hex, route["model"], body)
+            except go_stage.GoTerminalLength as error:
+                failure = {"go_failure": {**error.receipt, "model": route["model"], "route": route["route"]}}
+                save_progress(failure)
+                candidates = launch_routing.go_fallback_candidates(rows, route)
+                route, executor, fallback_skipped = launch_routing.choose(candidates, project, observe)
+                rejected = [*skipped, *fallback_skipped]
+                verify_admission()
+                executor.authorize()
+                result = executor.complete(uuid4().hex, route["model"], body)
+        return {**result, **failure, "role": role, "provider": route["provider"], "route": route["route"],
+                "skipped_routes": rejected, "allow_extra_usage": False}
 
-    return run_stage("role-stage", invoke, record=True,
+    return run_stage("role-stage", invoke, record=True, with_progress=True,
                      outcome=lambda result: "waiting" if result["status"] == "needs_input" else "review")

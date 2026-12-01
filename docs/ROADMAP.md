@@ -35,3 +35,17 @@ The Windows wheel 0.1.0a19+mcp.3 passed a fresh T3 Code and OpenCode run on the 
 1 December 2026. The working desktop switched to the [published `0.1.0a19+mcp.3.desktop.2` wheel](https://github.com/StrangePers/RoleShuttle/releases/tag/v0.1.0a19%2Bmcp.3.desktop.2) built from main `f6b9e94`. The panel returned HTTP 200, task MCP read an existing task, and the Review Pilot report matched its baseline. All 94 tasks and the profile database hashes were preserved. The switch retained the `desktop.1` runtime and descriptor for rollback. The live `native_opencode_free` probe returned `OK` from `opencode/hy4-flash-free` at verified zero terminal cost, with Extra Usage off and identical financial database hashes before and after.
 
 1 December 2026. A restart of the working desktop started a new `0.1.0a19+mcp.3.desktop.2` process. The panel returned HTTP 200, all 98 tasks were preserved, and the profile database hashes matched. In the restarted process, a live `native_opencode_free` probe returned `OK` from `opencode/hy4-flash-free` at a verified terminal cost of zero. Extra Usage was off and the financial database hashes matched before and after.
+
+### OpenCode Go routing
+
+1 December 2026. The panel candidate saved a real Go Plus terminal `length`
+receipt for GLM-5.3 Flash before invoking Qwen4 Max on the same synthetic task.
+The replacement diff passed the registered worktree check. The
+[Go preset](cloud-presets.md#opencode-go-routing-evidence) now assigns Qwen4 Max
+to architecture, GPT-6 Luna to coordination and Haiku 5.5 to the short assistant
+fallback. An isolated installed wheel verified the same automatic switch
+during MCP review, including a replay from the saved receipt. An offline
+correction and final-approval cycle exercised both fallback receipts and
+verified checkout application. Next, compare the preset through an RS-07
+multifile correction and restored question. Switch the working profile after
+confirming that its open tasks can resume with their pinned settings.

@@ -3,11 +3,13 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from roleshuttle import advanced_settings, free_catalog_panel, launch_routing, model_settings
 from roleshuttle.free_stage import FreeStage, OpenCodeFreeLimit, candidates
+from roleshuttle.go_stage import GoTerminalLength
 from roleshuttle.role_panel import run_role
+from roleshuttle.stages import read_stage
 
 
 class FallbackRoutingTests(unittest.TestCase):
@@ -114,6 +116,44 @@ class GuestCatalogueTests(unittest.TestCase):
 
 
 class TextRoleTests(unittest.TestCase):
+    def test_go_role_persists_failure_only_switches_on_confirmation(self):
+        from roleshuttle.local_tasks import register_project
+
+        with tempfile.TemporaryDirectory() as directory, patch.dict("os.environ", {"ROLESHUTTLE_HOME": str(Path(directory, "profile"))}):
+            repository = Path(directory, "repo")
+            repository.mkdir()
+            subprocess.run(["git", "-C", repository, "init", "-q"], check=True)
+            subprocess.run(["git", "-C", repository, "-c", "user.name=Fixture",
+                            "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false",
+                            "commit", "--allow-empty", "-qm", "Fixture"], check=True)
+            register_project({"id": "fixture", "repository": str(repository), "allowed_paths": ["example.txt"],
+                              "external_code_allowed": True, "automatic_cloud": ["opencode_go"]}, "empty")
+            model_settings.save_settings(model_settings.preset_assignments()["opencode-go"], "empty")
+            request = {"project_id": "fixture", "role": "implementer", "prompt": "Approved fixture", "approved": True}
+            proof = {"response_id": "confirmed", "finish_reason": "length", "billing_source": "go-plus",
+                     "balance_cost": 0}
+            primary, secondary = Mock(), Mock()
+            primary.complete.side_effect = GoTerminalLength(proof)
+
+            def fallback(*args):
+                receipt_path, = Path(directory, "profile", "stages").glob("rs-*.json")
+                self.assertEqual(read_stage(receipt_path.stem)["progress"]["go_failure"]["response_id"], "confirmed")
+                return {"status": "returned", "model": "deepseek-v4.1-flash", "result": "OK"}
+
+            secondary.complete.side_effect = fallback
+            with patch("roleshuttle.go_stage.configured_stage", side_effect=[primary, secondary]) as factory:
+                result = run_role(request, None)
+                self.assertEqual(factory.call_count, 2)
+            self.assertEqual(result["model"], "deepseek-v4.1-flash")
+            self.assertEqual(result["go_failure"]["response_id"], "confirmed")
+            self.assertEqual(primary.complete.call_args.args[2], secondary.complete.call_args.args[2])
+            self.assertNotEqual(primary.complete.call_args.args[0], secondary.complete.call_args.args[0])
+            primary.complete.side_effect = ValueError("Unconfirmed provider outcome")
+            with patch("roleshuttle.go_stage.configured_stage", return_value=primary) as factory:
+                with self.assertRaisesRegex(ValueError, "Unconfirmed"):
+                    run_role(request, None)
+                factory.assert_called_once()
+
     def test_reviewer_excludes_author_and_does_not_retry_failed_request(self):
         with tempfile.TemporaryDirectory() as directory, patch.dict("os.environ", {"ROLESHUTTLE_HOME": str(Path(directory, "profile"))}):
             from roleshuttle.local_tasks import register_project

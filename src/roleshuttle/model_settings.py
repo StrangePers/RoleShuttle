@@ -180,9 +180,15 @@ def effective_fallbacks(group, name, primary, overrides):
     if group == "lanes" and expected is None:
         role = {"architecture": "architect", "critical": "reviewer"}.get(name)
         expected = template.get("roles", {}).get(role)
-    if expected is None or primary["model_id"] != expected["model_id"]:
+    if expected is None:
         return []
-    return preset_fallbacks().get(preset, {}).get(group, {}).get(name, [])
+    alternatives = preset_fallbacks().get(preset, {}).get(group, {}).get(name, [])
+    if primary["model_id"] == expected["model_id"]:
+        return alternatives
+    if preset == "opencode-go" and primary in alternatives:
+        # A saved primary can become a reserve model when the packaged preset changes.
+        return [expected, *(assignment for assignment in alternatives if assignment != primary)]
+    return []
 
 
 def preset_assignments():

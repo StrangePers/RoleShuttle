@@ -87,16 +87,16 @@
         "model": "deepseek-v4.1-flash"
       },
       "coordinator": {
-        "model": "deepseek-v4.1-flash"
+        "model": "gpt-6-luna"
       },
       "implementer": {
         "model": "glm-5.3-flash"
       },
       "specialist": {
-        "model": "deepseek-v4-pro"
+        "model": "glm-5.3"
       },
       "architect": {
-        "model": "kimi-k3.1-pro"
+        "model": "gemini-4-argon"
       },
       "reviewer": {
         "model": "kimi-k3.1-pro"
@@ -104,7 +104,7 @@
     },
     "lanes": {
       "architecture": {
-        "model": "kimi-k3.1-pro"
+        "model": "qwen4-max"
       },
       "critical": {
         "model": "kimi-k3.1-pro"
@@ -114,10 +114,16 @@
       "roles": {
         "assistant": [
           {
+            "model": "claude-haiku-5-5"
+          },
+          {
             "model": "glm-5.3-flash"
           }
         ],
         "coordinator": [
+          {
+            "model": "deepseek-v4.1-flash"
+          },
           {
             "model": "qwen3.7-plus"
           }
@@ -129,15 +135,24 @@
         ],
         "specialist": [
           {
-            "model": "glm-5.3"
+            "model": "qwen4-max"
+          },
+          {
+            "model": "deepseek-v4-pro"
           }
         ],
         "architect": [
           {
             "model": "qwen4-max"
+          },
+          {
+            "model": "kimi-k3.1-pro"
           }
         ],
         "reviewer": [
+          {
+            "model": "qwen4-max"
+          },
           {
             "model": "glm-5.3"
           }
@@ -146,10 +161,19 @@
       "lanes": {
         "architecture": [
           {
-            "model": "qwen4-max"
+            "model": "gemini-4-argon"
+          },
+          {
+            "model": "kimi-k3.1-pro"
+          },
+          {
+            "model": "glm-5.3"
           }
         ],
         "critical": [
+          {
+            "model": "qwen4-max"
+          },
           {
             "model": "glm-5.3"
           }

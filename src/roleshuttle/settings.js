@@ -902,7 +902,7 @@ function refreshLocalControls() {
     const notSubmitted = outcome === "not_submitted" &&
         !model_operation.go_stream && !model_operation.go_request;
     const lookupEligible = model_operation?.go_stream?.response_id &&
-        (["size_limit", "timeout"].includes(model_operation.stream_failure?.reason) ||
+        (model_operation.go_fallback_ready || ["size_limit", "timeout"].includes(model_operation.stream_failure?.reason) ||
          (model_operation.interruption?.local_connection_closed &&
           model_operation.interruption.provider_acknowledged === false));
     const closable = phase === "model_unsettled" && status === "needs_review" && !localTask.active &&

@@ -2,16 +2,61 @@
 
 Read a preset from any installed RoleShuttle wheel. Running `roleshuttle preset NAME` prints the complete settings as JSON, suitable for an agent to read or for you to save and adapt. Role and lane lookups return one model assignment.
 
-| Role | Codex | Effort | OpenCode Go |
-| --- | --- | --- | --- |
-| Assistant | gpt-6-luna | low | deepseek-v4.1-flash |
-| Coordinator | gpt-6.2-sol | low | deepseek-v4.1-flash |
-| Implementer | gpt-6.2-sol | medium | kimi-k2.7-code |
-| Specialist | gpt-6.2-sol | high | deepseek-v4-pro |
-| Architect | gpt-6.2-astra | medium | kimi-k3.1-pro |
-| Reviewer | gpt-6.2-astra | medium | kimi-k3.1-pro |
+| Role | Codex | Effort | OpenCode Go | Ordered Go fallbacks |
+| --- | --- | --- | --- | --- |
+| Assistant | gpt-6-luna | low | deepseek-v4.1-flash | claude-haiku-5-5, glm-5.3-flash |
+| Coordinator | gpt-6.2-sol | low | gpt-6-luna | deepseek-v4.1-flash, qwen3.7-plus |
+| Implementer | gpt-6.2-sol | medium | glm-5.3-flash | deepseek-v4.1-flash |
+| Specialist | gpt-6.2-sol | high | glm-5.3 | qwen4-max, deepseek-v4-pro |
+| Architect | gpt-6.2-astra | medium | gemini-4-argon | qwen4-max, kimi-k3.1-pro |
+| Reviewer | gpt-6.2-astra | medium | kimi-k3.1-pro | qwen4-max, glm-5.3 |
 
-The Go preset also assigns `kimi-k3.1-pro` to the `architecture` and `critical` task categories. Choose a lane explicitly when the task calls for it. For example, `--role architect` retrieves the agent role while `--lane architecture` retrieves the saved task-category override. The Codex effort settings apply only to Codex.
+The Go `architecture` task category uses Qwen4 Max, with Gemini 4 Argon,
+Kimi K3.1 Pro and GLM-5.3 in reserve. The `critical` category keeps the reviewer
+order. An independent text reviewer excludes the author's model from the
+entire candidate list. The Codex effort settings apply
+only to Codex.
+
+## OpenCode Go routing evidence
+
+Snapshot from 1 December 2026. The authenticated catalogue included Qwen4 Max,
+GLM-5.3 and GLM-5.3 Flash, Qwen3.7 Plus, Qwen3.8 Max and Flash, Kimi K3.1 Pro,
+DeepSeek V4 Pro and V4.1 Flash, GPT-6 Luna, GPT-5.6 Luna and Claude Haiku 5.5.
+The broader Console catalogue lists separately metered models such as GPT-6.2
+Astra and Sol. Access to a model in the OpenCode interface does not establish
+inclusion in a Go subscription.
+[OpenCode Go](https://opencode.ai/docs/console/go/).
+[OpenCode Console models](https://opencode.ai/docs/console/models/).
+
+| Routing question | Comparable evidence | Decision |
+| --- | --- | --- |
+| Architecture and difficult reasoning | Artificial Analysis Intelligence Index reports Gemini 4 Argon High 51, Kimi K3.1 Pro 47, Qwen4 Max 43 and GLM-5.3 Max 32. Arena Agent Code placed Qwen4 Max xHigh 21st and Kimi K3.1 Pro Max 24th in one snapshot. | Retain Argon for the text architect and pilot Qwen4 Max on the architecture patch lane. Kimi stays on review, with Qwen4 Max and GLM-5.3 in reserve. |
+| Implementation in OpenCode | With the same OpenCode harness, Artificial Analysis scores GLM-5.3 Max 40, GLM-5.3 Flash Max 39 and GPT-6 Luna Max 23. Terminal-Bench 4.1 scores are 40, 41 and 13 respectively. | Keep GLM-5.3 Flash for routine patches and DeepSeek V4.1 Flash as the reserve. Keep Luna on bounded coordination. |
+| Small jobs and quota | OpenCode's illustrative Go Plus monthly counts are 1,850 for Qwen4 Max, 5,280 for GLM-5.3, 12,900 for Qwen3.7 Plus, 15,400 for Haiku 5.5, 16,900 for GPT-6 Luna and 18,900 for GLM-5.3 Flash. | Reserve Qwen4 Max for architecture and critical review. Use Haiku for short assistant text. Keep Qwen3.7 Plus as a cheaper coordination reserve. |
+
+Sources for the table are the [Artificial Analysis model leaderboard](https://artificialanalysis.ai/leaderboards/models/),
+[Arena Agent Code](https://arena.ai/leaderboard/agent/code),
+[Artificial Analysis with the OpenCode harness](https://artificialanalysis.ai/agents/coding-agents/comparisons/opencode-vs-qwen-code)
+and the [OpenCode subscription comparison](https://opencode.ai/console/go).
+The measurements use different workloads and reasoning settings. No matching
+OpenCode harness score for Qwen3.7 Plus establishes its rank against Qwen4 Max.
+The Console estimates use model-specific request examples. Actual Go quota
+consumption depends on input, cache and output tokens.
+
+The proposal check used a synthetic one-file repository and the configured Go Plus
+credential. GLM-5.3 Flash reached a deliberately limited 32-token output cap.
+Its stream confirmed the model, provider response ID, terminal reason and zero
+balance cost. One request to Qwen4 Max used the same approved prompt. Its diff
+passed the registered worktree check. The installed candidate wheel also used
+GLM-5.3 Flash → Qwen4 Max for a synthetic review through the MCP review adapter.
+Reopening that review returned the stored receipt without submitting again.
+A standalone text role also switched on verified Go Plus receipts in a
+fixture with Qwen4 Max configured as its reserve.
+GPT-6 Luna and Claude Haiku 5.5 also returned the expected short text through
+the same Go adapter. These calls verified Go Plus billing and zero balance cost.
+The text probes establish transport
+compatibility. Role quality still needs paired trials with real-sized context,
+a multifile patch, a clarification and a review with a planted defect.
 
 ## OpenRouter Free
 
@@ -36,9 +81,9 @@ The Codex column below follows the packaged role preset, including reasoning eff
 | --- | --- | --- | --- |
 | Assistant | Luna · low | K2.6 for quick lookups | Flash |
 | Coordinator | Sol 6.2 · low | K3 with tool support | Plus with tool support |
-| Implementer | Sol 6.2 · medium | K2.7 Code (Go preset) | Plus |
+| Implementer | Sol 6.2 · medium | K3 for larger patches | Plus |
 | Specialist | Sol 6.2 · high | K3 | Plus, then Max for unresolved cases |
-| Architect | Astra 6.2 · medium | K3.1 Pro (Go architecture lane) | Max |
+| Architect | Astra 6.2 · medium | K3.1 Pro (Go fallback) | Max |
 | Reviewer | Astra 6.2 · medium | K3.1 Pro (Go reviewer) | Plus for routine review, Max for critical changes |
 
 A model earns its place by passing a small trial. Ask a coordinator to dispatch one task and collect the result. Ask an implementer for a patch that passes a project check. Give a reviewer a fresh context and a patch with a known edge case. A subscription with only one model can still use separate contexts for implementation and review. Keep the final acceptance check in the main chat.
@@ -58,7 +103,9 @@ Each Codex and Go template defines a fallback for every role and for the
 `architecture` and `critical` categories. A saved primary whose model matches a
 template inherits its fallback. **Advanced settings → Ordered fallback overrides**
 replaces the list for the selected role or category. An empty list disables the
-default for that entry. The CLI prints the complete template, including
+default for that entry. A saved Go primary that moves into the preset's
+fallback list retains the other preset models as fallbacks. The CLI prints
+the complete template, including
 fallbacks, with `roleshuttle preset NAME`.
 
 Choose **Recommended** when preparing a task to compare fresh Codex and Go
@@ -67,6 +114,17 @@ one unavailable model, or skip a whole subscription when its quota or admission
 fails. It preserves a 15% reserve. The task pins its candidate list at
 preparation. After submission, an uncertain outcome requires reconciliation
 before further work on that attempt.
+
+Panel patch requests, text role stages and the MCP review/correction adapter
+automatically switch at most once after OpenCode Go confirms an output-token limit. The terminal receipt must
+match the requested model and show subscription billing with zero balance cost.
+A patch stream also has to match the saved response ID. RoleShuttle persists
+the failure before reauthorizing the next distinct model from the saved Go
+candidates. Timeouts, disconnects and unverifiable receipts leave the outcome
+for reconciliation. MCP keeps the primary assignment and the actual fallback
+model in the same workflow receipt. Final application verifies the fallback
+receipt, configured reviewer authorization, independent review, diff and check
+evidence.
 
 **Free only** supports bounded and medium tasks. It tries the approved local
 Mac route and up to three exact, zero-price OpenRouter models, admitted from

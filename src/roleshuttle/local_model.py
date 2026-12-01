@@ -11,7 +11,8 @@ from . import advanced_settings
 from .codex_cancel import interruption_confirmed
 from .codex_stage import codex_stage
 from .go_stage import (
-    DEFAULT_TASK_TIMEOUT, GoClientDisconnected, GoRequestNotSubmitted, GoStreamLimitError, configured, configured_stage,
+    DEFAULT_TASK_TIMEOUT, GoClientDisconnected, GoRequestNotSubmitted, GoStreamLimitError,
+    GoTerminalLength, configured, configured_stage,
 )
 from .local import MAX_INPUT
 from .local_acceptance import approved_result
@@ -82,8 +83,14 @@ def codex_route(snapshot, contract):
     return decision
 
 
+class GoFallbackReady(ValueError):
+    def __init__(self, operation_id):
+        super().__init__("OpenCode Go reached its response token limit")
+        self.operation_id = operation_id
+
+
 def request_patch(task_id, prompt, snapshot, *, question_id=None, answer=None, correction=None,
-                  choice=None, retry_operation_id=None):
+                  choice=None, retry_operation_id=None, switch_go_model=False):
     show_task(task_id)
     if not isinstance(prompt, str) or not prompt.strip() or len(prompt.encode("utf-8")) > MAX_INPUT - 4096:
         raise ValueError("Supply bounded task instructions and approved excerpts")
@@ -100,6 +107,8 @@ def request_patch(task_id, prompt, snapshot, *, question_id=None, answer=None, c
         base_fingerprint, previous_attempt = None, None
         if retry_operation_id is not None:
             failed = validate_go_retry(task, retry_operation_id)
+            if switch_go_model and not failed.get("go_fallback_ready"):
+                raise ValueError("No confirmed Go model failure allows switching routes")
             wanted_phase = "model_unsettled"
             base_fingerprint = failed.get("base_fingerprint")
             previous_attempt = failed.get("corrects_attempt")
@@ -213,7 +222,10 @@ def request_patch(task_id, prompt, snapshot, *, question_id=None, answer=None, c
         if existing:
             if mesh and existing.get("mesh_server")!=stage.server_id:
                 raise ValueError("The original Mesh server is no longer admitted")
-            if any(operation[field] != existing[field] for field in ("provider", "model", "effort", "route")):
+            if switch_go_model:
+                if not choice or not go or existing["model"] == operation["model"]:
+                    raise ValueError("A Go fallback requires a different pinned Go model")
+            elif any(operation[field] != existing[field] for field in ("provider", "model", "effort", "route")):
                 raise ValueError("The original model route is no longer admissible")
             history = operations
         if go and not choice:
@@ -281,6 +293,12 @@ def request_patch(task_id, prompt, snapshot, *, question_id=None, answer=None, c
                 "outcome": "not_submitted", "reason": error.not_submitted_reason, "checked_at": stamp(),
             }}, "unsettled", "needs_review", "model_unsettled")
             raise ValueError(f"Model proposal stopped. No automatic retry. {error}") from error
+        except GoTerminalLength as error:
+            saved = finish_request(task, operation, "unsettled", "needs_review", "model_unsettled",
+                                   go_terminal_receipt=error.receipt, terminal_length=True)
+            if choice and not switch_go_model and saved["model_operation"].get("go_fallback_ready"):
+                raise GoFallbackReady(operation["id"]) from error
+            raise ValueError(f"Model proposal stopped. {error}") from error
         except GoStreamLimitError as error:
             finish_request(task, {**operation, "stream_failure": {"reason": error.reason, "message": str(error)}},
                            "unsettled", "needs_review", "model_unsettled",
@@ -385,6 +403,7 @@ def _go_operation_for_reconciliation(task, operation_id):
                     and closed.get("local_connection_closed") is True
                     and closed.get("provider_acknowledged") is False)
     limit_failure = (operation.get("stream_failure") or {}).get("reason") in {"size_limit", "timeout"}
+    limit_failure = limit_failure or operation.get("go_fallback_ready") is True
     if operation.get("reconciliation", {}).get("outcome") == "not_submitted":
         eligible = not operation.get("go_stream") and not operation.get("go_request")
     else:
@@ -450,7 +469,8 @@ def close_go(task_id, operation_id, comment, *, revision, acknowledge_unknown):
         })
 
 
-def finish_request(task, operation, state, status, phase, *, go_terminal_receipt=None):
+def finish_request(task, operation, state, status, phase, *, go_terminal_receipt=None,
+                   terminal_length=False):
     with database(write=True) as db:
         current = load_task(db, task["task_id"])
         live = current.get("model_operation", {})
@@ -463,6 +483,8 @@ def finish_request(task, operation, state, status, phase, *, go_terminal_receipt
                 **go_terminal_receipt, "outcome": "terminal_completion", "source": "original_stream",
                 "checked_at": stamp(),
             }}
+            if terminal_length and "cancel_requested_at" not in live:
+                operation["go_fallback_ready"] = True
         if state == "unsettled" and operation.get("interruption"):
             proof=operation["interruption"]
             if (live.get("provider")!="opencode_go" or "cancel_requested_at" not in live
