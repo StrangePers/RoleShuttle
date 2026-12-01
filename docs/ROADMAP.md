@@ -372,3 +372,33 @@ Pending reconciliation, admission refusal, cancellation, and a late
 success following cancellation each leave the destination tree unchanged.
 Keep the lost-response case at one submission POST and reconcile only
 the original UUID. Join these checks before a disposable executor run.
+
+The opt-in `tests/integration/test_benchflock_offline.py` passed both cases
+against BenchFlock `cac1678`. The real loopback executor received a Git
+bundle and committed one submission. The manager lost the response and
+reconciled twice by the original UUID, observing one job. The offline
+handoff fixture rejected mismatched task, handoff attempt, UUID, job,
+base and digests before application. The positive case then used
+RoleShuttle's actual apply, registered check and acceptance functions in
+a detached checkout. A wrong check ID failed and the accepted fingerprint
+replayed idempotently. In the second case the loopback executor confirmed
+cancellation; even a matching synthetic success receipt left the checkout
+clean.
+
+Run from the RoleShuttle checkout with the BenchFlock checkout pinned to
+`cac1678` and its pytest dependencies installed:
+
+```powershell
+$mesh = 'D:/Projects/agent-mesh'
+$env:BENCHFLOCK_OFFLINE_FIXTURE = '1'
+$env:PYTHONPATH = "src;$mesh/src;$mesh/tests;$mesh/scripts"
+python -B -m pytest -q -p no:cacheprovider -p conftest tests/integration/test_benchflock_offline.py
+```
+
+Independent RS review `rs-21c9b09ad0ea433d80621bfa2b8190eb` used Kimi K3.1
+Pro on Go Plus at zero balance cost. The disposable executor pilot must
+replace the synthetic success envelope and diff with an executor-produced
+artifact, bind the persisted remote attempt to the actual RoleShuttle
+apply attempt, and repeat reconciliation after manager restart. Keep the
+same positive and cancellation controls before enabling the adapter for
+working profiles.
