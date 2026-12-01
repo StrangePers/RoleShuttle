@@ -90,3 +90,33 @@ revision and left the guard in place. A full profile switch remains gated on
 recovering or explicitly closing the unfinished tasks and testing continuation
 with a stable pinned revision. Existing proposals and unsettled operations
 must retain their worktrees and evidence.
+
+#### RS-07 stalled task recovery
+
+1 December 2026. Eight stalled records were resolved in the working
+profile using one transaction and a verified SQLite backup. Six records link
+to accepted, checked counterparts. Their current worktree fingerprints were
+verified against the acceptance receipts. A seventh links to the retained
+AgentWhisker candidate `af68011`, which passed the OpenCode shell test. The
+eighth was a completed request-link probe with a previously observed Console
+cancellation. Read-only lookup returned 404 for all five original Go requests.
+The OpenRouter operation had no provider request ID. All eight retired records
+retain the original provider operations, worktrees and history. No requests were
+resubmitted. The working panel showed all eight as closed. All other task rows
+and project registrations matched the backup. A selective rollback of exactly
+eight rows restored the previous data on a separate copy.
+
+The working profile now has zero active tasks and zero unfinished tasks with
+an advanced settings revision pin. Rehearsing the new assignments and fallback
+settings on a copy preserved all 104 task revisions. The waiting Codex question
+retained its verified base and original route. All ten preset model IDs were
+in the authenticated Go catalogue and working allowlist.
+
+Keeping the old explicitly ordered routes gives Codex precedence in `high`,
+`critical` and `architecture` for a project that authorizes both providers.
+A second rehearsal put the preset's Go primary and reserves first in all six
+configured categories and retained the existing routes afterward. All six
+selected Go and chose another Go model when the primary was unavailable.
+Project transfer restrictions and a rollback of the settings values both passed.
+The working runtime and settings have yet to switch. The confirmed-length
+fallback still requires the candidate runtime.
