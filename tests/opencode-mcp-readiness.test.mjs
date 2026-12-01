@@ -142,3 +142,21 @@ test("status alone does not make a partially loaded registry ready", async () =>
   await hooks.get("prompt")(prompt);
   assert.equal(prompt.metadata[metadataKey].state, "timeout");
 });
+
+test("recovers when the private registry throws once during restore", async () => {
+  let catalogs = 0;
+  let reads = 0;
+  const { hooks, prompt, modelContext } = await fixture({
+    timeoutMs: 500,
+    list: async () => {
+      if (++catalogs === 1) throw new Error("Registry starting");
+      return [{ id: toolId, execute: () => { reads += 1; return statusResult(); } }];
+    },
+  });
+  await hooks.get("prompt")(prompt);
+  hooks.get("context")(modelContext);
+  assert.equal(prompt.metadata[metadataKey].state, "ready");
+  assert.equal(catalogs, 2);
+  assert.equal(reads, 1);
+  assert.ok(modelContext.tools[toolId]);
+});

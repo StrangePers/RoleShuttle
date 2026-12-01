@@ -44,7 +44,14 @@ async function waitForStatus(ctx, session, event, prefix, taskId, signal, interv
   let authorized = false;
   try {
     while (!signal.aborted) {
-      const list = await bounded(ctx.tool.list(), signal);
+      let list;
+      try {
+        list = await bounded(ctx.tool.list(), signal);
+      } catch {
+        // The private tool registry may still be starting after restore.
+        await delay(intervalMs, null, { signal });
+        continue;
+      }
       const tool = list.find(entry => entry.id === toolId);
       if (typeof tool?.execute === "function" && list.some(entry => entry.id === prefix + "task_diff")) {
         if (!authorized) {

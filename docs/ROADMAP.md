@@ -46,9 +46,10 @@ to architecture, GPT-6 Luna to coordination and Haiku 5.5 to the short assistant
 fallback. An isolated installed wheel verified the same automatic switch
 during MCP review, including a replay from the saved receipt. An offline
 correction and final-approval cycle exercised both fallback receipts and
-verified checkout application. Next, compare the preset through an RS-07
-multifile correction and restored question. Switch the working profile after
-confirming that its open tasks can resume with their pinned settings.
+verified checkout application. The working profile now uses the Go-first
+order after rehearsing task recovery with pinned settings. The remaining
+pilot combines a confirmed Go fallback during multifile correction with
+final review and application from a restored native Orca chat.
 
 #### RS-07 restored OpenCode chat
 
@@ -262,3 +263,43 @@ when native confirmation failed. The readiness probe used no separate model
 turn. The working listener preserved 104 tasks, Go settings, seven database
 hashes and the pending operation on `dc393e1a…`. Independent RoleShuttle
 review `rs-940d77b2…` used Kimi K3.1 Pro on Go Plus at zero balance cost.
+
+#### RS-07 live multifile MCP correction
+
+On 1 December 2026, the installed `rs07.3` runtime reproduced a readiness
+failure on two files in a disposable RoleShuttle checkout. When
+OpenCode's registry rejected the first lookup, the prompt check stopped
+before the registry could recover. The new regression case failed while the
+eight existing readiness cases passed.
+
+Kimi K3.1 Pro reviewed both changed files on Go Plus. A new stdio MCP
+process restored workflow `mcp-74c7b33370704ef3-5cb12935574e4c439a3eac82e4ef8df3` and returned the
+identical review receipt `827e8b59` with no receipt changes. The correction recorded
+GLM-5.3 Flash's terminal `length` with zero balance cost and then called
+DeepSeek V4.1 Flash. The fallback also reached its output cap. Correction
+`a57bb8a2` remained `terminal_failure`. The guarded workflow stopped before
+candidate checks, final review and application. The disposable checkout and
+profile were removed. The working profile kept its configured Go route and
+Extra Usage off.
+
+The existing correction stage allows 8,192 output tokens on its first
+pass and 16,384 when handling a registered check failure. In a separate
+isolated process, a 16,384-token first-pass trial returned a two-file GLM
+correction at zero balance cost. Receipt `4fa114c5` used 830 completion
+tokens. The registered check refused it because the generated test used
+an undeclared `prefix`. An independent run of the exact candidate reproduced
+the failed readiness test. The trial leaves the working route and budget
+unchanged and does not establish an advantage for the higher limit.
+
+The installed runtime retained both terminal receipts and issued exactly
+two POSTs in a controlled dual-length replay test. The stdio reconnect
+verified the workflow contract. Native Orca verification of the full
+correction chain remains open.
+
+The revised readiness patch retries a transient catalog exception within
+the existing interval and deadline. It still checks permissions and the
+exact task before issuing read-only status. All nine readiness tests passed.
+Independent RoleShuttle review `rs-2b5947883901470eb02e19a324c7e19d`
+approved the two-file diff on Kimi K3.1 Pro through Go Plus at zero balance
+cost. The patch is in the RoleShuttle branch for a native Orca verification
+on a candidate runtime.
