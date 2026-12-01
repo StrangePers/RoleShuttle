@@ -402,3 +402,19 @@ artifact, bind the persisted remote attempt to the actual RoleShuttle
 apply attempt, and repeat reconciliation after manager restart. Keep the
 same positive and cancellation controls before enabling the adapter for
 working profiles.
+
+The disposable Ubuntu pilot `6b2a0407` was blocked before first boot.
+The dispatcher returned a terminal isolation failure for enrollment
+`a35ca3c4-23df-5922-9558-884e419f4ac4` and reserved clone
+`9b582360-2480-5a7a-9719-1d8db46ffa8b`. A new manager process read the
+same smoke journal and recovered the same terminal enrollment result
+under the original UUID. The journal has no launch or guest artifact
+receipt. This exercised pre-launch restart only.
+
+The scoped status and delete APIs refused the unenrolled clone. NetBird
+SSO succeeded but the host refused the SSH handshake. Host-side state
+and retirement are unverified. Keep the isolation gate active. Verify
+the reservation, exact VM, power state, NIC configuration and inherited
+shares on Stranger before resuming or retiring this clone. Independent
+RS review `rs-c36863e8b10c454389bc89054f16035f` confirmed the incomplete
+acceptance. The review ran on Go Plus with zero balance cost.
