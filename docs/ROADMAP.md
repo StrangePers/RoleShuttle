@@ -495,3 +495,16 @@ was read back as accepted on exact fingerprint `9c08d979`. RS review
 `rs-ecf0a970d82846edb39ba459efd3e120` approved the one-file pilot with
 zero Go Plus balance cost. The test used a disposable repo and private
 pilot journal/profile alongside the working desktop installation.
+
+The working adapter also accepted a real two-file RoleShuttle fix.
+Mac Studio job `admins-mac-studio-0160` used the approved GLM-5.3 model on
+a checkout containing only the actual readiness module and its tests from
+`0792285`. After a controlled lost response, a separate manager PID
+reconciled request `b3b08d0c-d0a7-49ac-8d40-97b2bfdada3a` without resubmission.
+The adapter verified and imported its real bundle with the original base,
+then replayed the same attempt. Task `de761419` accepted fingerprint
+`9af5cb79` after check `78e1b656` and zero-balance RS review
+`rs-92ed7b3300074875b08406c239254086`. The new regression failed on the
+original module and all ten readiness cases passed with the fix.
+The exact accepted patch was integrated in the source branch. The next
+runtime check is a native Orca restore on a wheel containing the fix.

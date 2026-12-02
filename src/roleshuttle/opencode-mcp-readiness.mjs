@@ -47,8 +47,12 @@ async function waitForStatus(ctx, session, event, prefix, taskId, signal, interv
       let list;
       try {
         list = await bounded(ctx.tool.list(), signal);
+        if (!Array.isArray(list) || list.some(entry => typeof entry?.id !== "string")) {
+          throw new Error("Malformed private tool catalog");
+        }
       } catch {
-        // The private tool registry may still be starting after restore.
+        // The private tool registry may still be starting after restore, or it
+        // returned a malformed catalog; retry within this abortable interval.
         await delay(intervalMs, null, { signal });
         continue;
       }

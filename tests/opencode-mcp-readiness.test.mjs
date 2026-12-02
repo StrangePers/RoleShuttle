@@ -14,9 +14,11 @@ async function fixture({ list, authorize, sessionDirectory = dir, timeoutMs = 10
   const hooks = new Map();
   const ctx = {
     location: { directory: dir },
-    tool: { list: async () => [
-      ...await list(), ...(hasDiff ? [{ id: "rs_task_" + task + "_task_diff" }] : []),
-    ] },
+    tool: { list: async () => {
+      const entries = await list();
+      if (!Array.isArray(entries)) return entries;
+      return [...entries, ...(hasDiff ? [{ id: "rs_task_" + task + "_task_diff" }] : [])];
+    } },
     permission: { assert: authorize ?? (async () => {}) },
     session: {
       get: async () => ({ agent: "build", location: { directory: sessionDirectory } }),
@@ -158,5 +160,31 @@ test("recovers when the private registry throws once during restore", async () =
   assert.equal(prompt.metadata[metadataKey].state, "ready");
   assert.equal(catalogs, 2);
   assert.equal(reads, 1);
+  assert.ok(modelContext.tools[toolId]);
+});
+
+test("a transient malformed catalog is retried before permission and status", async () => {
+  let catalogs = 0;
+  let reads = 0;
+  const approvals = [];
+  const { hooks, prompt, modelContext } = await fixture({
+    timeoutMs: 500,
+    authorize: async input => approvals.push(input),
+    list: async () => {
+      // First a non-array catalog, then an array whose entry has no string id.
+      if (++catalogs === 1) return null;
+      if (catalogs === 2) return [null];
+      return [{ id: toolId, execute: () => { reads += 1; return statusResult(); } }];
+    },
+  });
+  await hooks.get("prompt")(prompt);
+  assert.equal(prompt.metadata[metadataKey].state, "ready");
+  assert.equal(prompt.metadata[metadataKey].revision, revision);
+  assert.equal(prompt.metadata[metadataKey].attempts, 1);
+  assert.equal(catalogs, 3);
+  assert.equal(reads, 1);
+  assert.equal(approvals.length, 1);
+  assert.equal(approvals[0].action, toolId);
+  hooks.get("context")(modelContext);
   assert.ok(modelContext.tools[toolId]);
 });
