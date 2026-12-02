@@ -483,3 +483,15 @@ adapter refused the failed job, kept the local checkout clean and
 created zero patch attempts. RS review `rs-a7bec6869b734fb4b5e994da4c666b79`
 confirmed those outcomes on Go Plus at zero balance cost. Positive remote
 acceptance awaits a successful admitted agent result.
+
+After GLM-5.3 Flash was restored on Mac Studio, the installed `rs07.5`
+adapter completed positive remote acceptance. BenchFlock admitted the
+exact `GLM-5.3-Flash-oQ4e-mtp` model and finished job
+`admins-mac-studio-0159`. A second manager PID reconciled request
+`25166f72-f258-4af1-8745-3d09e79f0a0f` with submission disabled. The
+adapter verified the real result bundle and imported it once. Its
+attempt replayed unchanged. Task `01c31623` passed check `dbc52d6d` and
+was read back as accepted on exact fingerprint `9c08d979`. RS review
+`rs-ecf0a970d82846edb39ba459efd3e120` approved the one-file pilot with
+zero Go Plus balance cost. The test used a disposable repo and private
+pilot journal/profile alongside the working desktop installation.
