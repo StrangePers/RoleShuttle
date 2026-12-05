@@ -9,9 +9,9 @@ import sys
 import tempfile
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-from roleshuttle.go_stage import GoStreamLimitError
+from roleshuttle.go_stage import GoStage, GoStreamLimitError
 from roleshuttle.local_acceptance import accept_task, check_task, reconcile_checks
 from roleshuttle.local_execution import execute_patch, inspect_result, reconcile_patch
 from roleshuttle.local_panel import action as panel_action
@@ -78,6 +78,50 @@ class LocalExecutionTests(unittest.TestCase):
         for pool in item["availability"]["pools"].values():
             pool["observed_at"] = observed
         return task, item
+
+    def test_go_launch_switches_once_after_a_saved_matching_terminal_length(self):
+        check = {"id": "verify", "argv": [sys.executable, "-I", "-c", "pass"]}
+        register_project({**self.project, "checks": [check], "external_code_allowed": True,
+                          "automatic_cloud": ["opencode_go"]}, self.project_revision)
+        candidates = [{"route": route, "provider": provider, "model": model, "effort": None,
+                       "boundary": "external"} for route, provider, model in [
+            ("primary", "opencode_go", "first"),
+            ("free", "opencode-free", "ignored"),
+            ("fallback", "opencode_go", "second"),
+            ("third", "opencode_go", "never"),
+        ]]
+        task_id = prepare_task(self.contract, panel_input={
+            "prompt": "Approved fixture", "candidates": candidates, "advanced_revision": "empty",
+            "category": "maintenance", "launch_mode": "configured",
+        })["task_id"]
+        first, second = Mock(), Mock()
+
+        def clipped(*args, on_active, **kwargs):
+            on_active("provider-first")
+            return GoStage.validate_completion({
+                "id": "provider-first", "model": "first",
+                "choices": [{"finish_reason": "length"}],
+                "usage": {"opencode": {"billing_source": "go"}, "cost": 0},
+            }, "first")
+
+        def fallback(*args, **kwargs):
+            saved = show_task(task_id)
+            history = saved["model_history"]
+            self.assertEqual(history[-1]["reconciliation"]["response_id"], "provider-first")
+            self.assertEqual(saved["model_operation"]["retried_operation_id"], history[-1]["id"])
+            return {"status": "returned", "model": "second", "effort": None,
+                    "result": self.text_patch("src/allowed.txt", "before", "after").decode()}
+
+        first.complete.side_effect = clipped
+        second.complete.side_effect = fallback
+        with patch("roleshuttle.go_stage.configured_stage", side_effect=[first, second]):
+            result = panel_action("launch", {"task_id": task_id})
+            replay = panel_action("launch", {"task_id": task_id})
+        self.assertEqual(result, replay)
+        self.assertEqual(result["model_operation"]["model"], "second")
+        self.assertEqual(first.complete.call_args.args[2], second.complete.call_args.args[2])
+        first.complete.assert_called_once()
+        second.complete.assert_called_once()
 
     def test_go_stream_limit_reason_is_saved_on_the_task(self):
         check = {"id": "verify", "argv": [sys.executable, "-I", "-c",
@@ -647,7 +691,7 @@ class LocalExecutionTests(unittest.TestCase):
         task_id = self.task["task_id"]
         script = """
 import os, sys
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from roleshuttle.local_execution import execute_patch
 from roleshuttle.local_worktrees import verify_task_worktree
 def before_receipt(home, record, *, clean=True):

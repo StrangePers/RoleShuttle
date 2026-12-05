@@ -147,6 +147,10 @@ def main(argv=None):
     execute = task_actions.add_parser("execute", help="Apply a local text patch in the ready worktree")
     execute.add_argument("id")
     execute.add_argument("--patch", type=Path, required=True)
+    benchflock = task_actions.add_parser("import-benchflock", help="Apply the verified result of a BenchFlock manager request")
+    benchflock.add_argument("id")
+    benchflock.add_argument("--manager-config", required=True, type=Path)
+    benchflock.add_argument("--request-id", required=True)
     propose = task_actions.add_parser("propose-patch", help="Request one bounded subscription model patch")
     propose.add_argument("id")
     propose.add_argument("--prompt", type=Path, required=True)
@@ -315,6 +319,9 @@ def main(argv=None):
                 result = execute_patch(args.id)
             elif args.local_task_action == "execute":
                 result = execute_patch(args.id, args.patch)
+            elif args.local_task_action == "import-benchflock":
+                from .benchflock import import_result
+                result = import_result(args.id, args.manager_config, args.request_id)
             elif args.local_task_action == "review":
                 result = inspect_result(args.id, display_path=args.path)
             elif args.local_task_action == "reconcile-execution":

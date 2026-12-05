@@ -194,6 +194,8 @@ def corrected_view(directory, session, cid):
                                source_review=old["id"], source_diff=view["diff"], source_findings=old["review"],
                                failed_acceptance_receipt=rejection, previous_rejection=previous,
                                candidate_contents=candidate, candidate_worktree_fingerprint=c["worktree_fingerprint"],
+                               implementer_model=c.get("returned_model"),
+                               implementer_used_fallback=bool(c.get("go_fallback")),
                                registered_checks=registered_checks(project) if previous is not None else [])
 
 
@@ -259,7 +261,8 @@ def run(directory, session, rid):
     if assigned.get("provider") != "opencode_go" or not assigned.get("model_id"):
         raise ValueError("An assigned OpenCode Go implementer is required")
     model = assigned["model_id"]
-    advanced_settings.enforce_go(model)
+    advanced = advanced_settings.read()
+    advanced_settings.enforce_go(model, advanced)
     rejection = failed_acceptance(directory, prior)
     identity = [session, rid, project["revision"], view["fingerprint"], model]
     if rejection is not None:
@@ -311,12 +314,15 @@ def run(directory, session, rid):
     target = verify_task_worktree(profile_home(), task, clean=True)
     baseline = contents(target, view["files"])
     stage.authorize()
-    _, live, live_base, observed, live_rejection, live_proposal = correction_input(directory, session, rid)
-    if ((live["revision"], live_base, observed["fingerprint"]) != (project["revision"], base, view["fingerprint"]) or
-            contents(directory, view["files"]) != before or live_rejection != previous or
-            (previous is not None and live_proposal != proposal_base) or
-            model_settings.read_settings()["settings"]["roles"].get("implementer") != assigned):
-        raise ValueError("Assignment, project or candidate changed before submission")
+    def verify_submission():
+        _, live, live_base, observed, live_rejection, live_proposal = correction_input(directory, session, rid)
+        if ((live["revision"], live_base, observed["fingerprint"]) != (project["revision"], base, view["fingerprint"]) or
+                contents(directory, view["files"]) != before or live_rejection != previous or
+                (previous is not None and live_proposal != proposal_base) or
+                model_settings.read_settings()["settings"]["roles"].get("implementer") != assigned):
+            raise ValueError("Assignment, project or candidate changed before submission")
+
+    verify_submission()
     advanced_settings.enforce_go(model)
     record = dict(id=key, role="implementer", state="requesting", session=session, project=project["id"],
                   project_revision=project["revision"], task_id=task["task_id"], source_review=prior["id"], base=base,
@@ -333,8 +339,15 @@ def run(directory, session, rid):
         json.dump(record, claim)
         claim.flush()
         os.fsync(claim.fileno())
+    def admit_fallback():
+        if failed_acceptance(directory, prior) != rejection:
+            raise ValueError("Acceptance evidence changed before correction fallback")
+        return review.admit_go_fallback(stage, "implementer", assigned, advanced, verify_submission,
+                                        exclude=prior.get("returned_model"))
+
     try:
-        result = stage.complete(key, model, prompt, max_output_tokens=max_output_tokens)
+        result, stage = review.submit_go_attempt(path, record, stage, model, prompt, admit_fallback,
+                                                 max_output_tokens=max_output_tokens)
         record.update(provider=assigned["provider"], returned_model=stage.returned_model, response_id=stage.identity,
                       usage=result["usage"], finish_reason=stage.finish_reason)
         if result["status"] != "returned":
@@ -369,8 +382,9 @@ def run(directory, session, rid):
                       diff_sha256=review.digest(incremental), diff=incremental, worktree=str(target),
                       residual_patch_sha256=review.digest(cumulative))
     except Exception:
-        record.update(state="needs_review", finished=review.now())
-        review.save(path, record)
+        if record["state"] == "requesting":
+            record.update(state="needs_review", finished=review.now())
+            review.save(path, record)
         raise
     review.save(path, record)
     return record

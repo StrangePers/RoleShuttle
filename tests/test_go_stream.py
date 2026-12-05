@@ -4,7 +4,7 @@ import unittest
 from http.client import HTTPException
 
 from unittest.mock import Mock, patch
-from roleshuttle.go_stage import DEFAULT_TASK_TIMEOUT, MAX_RESPONSE, GoStage, GoStreamLimitError, parse_stream
+from roleshuttle.go_stage import DEFAULT_TASK_TIMEOUT, MAX_RESPONSE, GoStage, GoStreamLimitError, GoTerminalLength, parse_stream
 
 
 def event(**values):
@@ -32,6 +32,22 @@ class GoStreamTests(unittest.TestCase):
         padding = b":" + b"x" * (MAX_RESPONSE - len(terminal) - 2) + b"\n"
         result = parse_stream(io.BytesIO(padding + terminal), "fixture", lambda _: None)
         self.assertEqual(result["usage"], {"cost": 0})
+
+    def test_length_requires_model_identity_and_subscription_receipt_before_switch(self):
+        started = {"id": "provider-completion", "model": "fixture",
+                   "choices": [{"finish_reason": "length"}],
+                   "usage": {"opencode": {"billing_source": "go-plus"}, "cost": 0}}
+        with self.assertRaises(GoTerminalLength) as full:
+            GoStage.validate_completion(started, "fixture")
+        self.assertEqual(full.exception.receipt, {
+            "response_id": "provider-completion", "finish_reason": "length",
+            "billing_source": "go-plus", "balance_cost": 0,
+        })
+        for bad in ({"id": None}, {"id": "contains spaces"}, {"model": "other"}, {"usage": {}},
+                    {"usage": {"opencode": {"billing_source": "go-plus"}, "cost": 1}}):
+            with self.subTest(bad=bad), self.assertRaises(ValueError) as rejected:
+                GoStage.validate_completion({**started, **bad}, "fixture")
+            self.assertNotIsInstance(rejected.exception, GoTerminalLength)
 
     def test_transport_distinguishes_size_deadline_and_socket_timeout(self):
         class Response(io.BytesIO):

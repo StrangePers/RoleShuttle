@@ -4,6 +4,7 @@ import json
 import unittest
 
 from roleshuttle.cli import main
+from roleshuttle.model_settings import effective_fallbacks
 
 
 class CloudPresets(unittest.TestCase):
@@ -17,8 +18,22 @@ class CloudPresets(unittest.TestCase):
         self.assertEqual(self.lookup(), ["codex", "opencode-go", "openrouter-free"])
         self.assertEqual(self.lookup("codex", "--role", "reviewer"),
                          {"model": "gpt-6.2-astra", "effort": "medium"})
-        self.assertEqual(self.lookup("opencode-go", "--role", "architect"), {"model": "kimi-k3.1-pro"})
-        self.assertEqual(self.lookup("opencode-go", "--lane", "architecture"), {"model": "kimi-k3.1-pro"})
+        self.assertEqual(self.lookup("opencode-go", "--role", "architect"), {"model": "gemini-4-argon"})
+        self.assertEqual(self.lookup("opencode-go", "--lane", "architecture"), {"model": "qwen4-max"})
+
+    def test_previous_go_preset_assignments_keep_distinct_fallbacks(self):
+        overrides = {"roles": {}, "lanes": {}}
+        for role, previous, expected in (
+            ("coordinator", "deepseek-v4.1-flash", "gpt-6-luna"),
+            ("specialist", "deepseek-v4-pro", "glm-5.3"),
+            ("architect", "kimi-k3.1-pro", "gemini-4-argon"),
+        ):
+            with self.subTest(role=role):
+                primary = {"provider": "opencode_go", "model_id": previous}
+                models = [entry["model_id"] for entry in effective_fallbacks("roles", role, primary, overrides)]
+                self.assertEqual(models[0], expected)
+                self.assertNotIn(previous, models)
+                self.assertEqual(effective_fallbacks("roles", role, primary, {"roles": {role: []}}), [])
 
     def test_free_policy(self):
         policy = self.lookup("openrouter-free")
