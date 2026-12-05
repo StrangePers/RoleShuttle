@@ -22,7 +22,7 @@ def read_stage(stage_id):
         raise ValueError("Unknown RoleShuttle stage") from None
 
 
-def run_stage(kind, call, *, record, outcome):
+def run_stage(kind, call, *, record, outcome, with_progress=False):
     if not record:
         return call()
     stage_id = "rs-" + uuid4().hex
@@ -35,8 +35,12 @@ def run_stage(kind, call, *, record, outcome):
         show_task(parent)
         entry["parent_id"] = parent
     write_json(path, entry)
+    def save_progress(progress):
+        entry.update(progress=progress, updatedAt=datetime.now(timezone.utc).isoformat())
+        write_json(path, entry)
+
     try:
-        result = call()
+        result = call(save_progress) if with_progress else call()
         entry.update(state=outcome(result), receipt=result)
     except (Exception, KeyboardInterrupt):
         entry["state"] = "failed"

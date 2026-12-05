@@ -21,6 +21,7 @@ _PUBLIC_FIELDS = (
     "allow_extra_usage", "review", "decision", "diff", "diff_sha256", "files",
     "source_review", "correction_receipt", "review_receipt", "check_receipt",
     "failed_check_receipt", "failed_check_ids", "rejected_review", "current_check_receipt",
+    "go_failure", "go_fallback",
 )
 _OPERATIONS = {
     "review": ("request_review", "reviewer", "correction", "correction_receipt"),

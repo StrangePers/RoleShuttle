@@ -15,7 +15,7 @@ from .codex_stage import native_client, subscription_limits
 from .local_acceptance import accept_task, check_baseline, check_task, read_check_log
 from .local_check_setup import check_setup_status, configure_checks
 from .local_execution import execute_patch, inspect_result
-from .local_model import answer_question, cancel_model, close_go, codex_route, propose_patch, reconcile_go, request_patch, revise_patch, validate_go_retry
+from .local_model import GoFallbackReady, answer_question, cancel_model, close_go, codex_route, propose_patch, reconcile_go, request_patch, revise_patch, validate_go_retry
 from .local_tasks import database, load_project, prepare_task, show_task
 from .local_worktrees import create_worktree
 from .mesh_stage import MeshStage
@@ -162,6 +162,14 @@ async def live_snapshot(selected):
 
 
 def action(name, request):
+    try:
+        return _action(name, request)
+    except GoFallbackReady as failure:
+        return _action("retry-go", {"task_id": request["task_id"], "operation_id": failure.operation_id},
+                       switch_go_model=True)
+
+
+def _action(name, request, *, switch_go_model=False):
     if not isinstance(request, dict):
         raise ValueError("Expected a task request")
     if name in {"free-catalog", "free-probe"}:
@@ -372,7 +380,11 @@ def action(name, request):
         candidates = panel["candidates"]
         if mode == "free":
             candidates = [row for row in candidates if row["provider"] in launch_routing.FREE | {"mac-omlx"}]
-        choice=launch_routing.choose(candidates,project,observe,existing=task.get("model_operation"),
+        existing = task.get("model_operation")
+        if switch_go_model:
+            candidates = list(launch_routing.go_fallback_candidates(candidates, existing))
+            existing = None
+        choice=launch_routing.choose(candidates,project,observe,existing=existing,
                                      recommended=mode == "recommended",pressure=pressure)
         if mode == "recommended" and choice[0]["provider"] == "opencode_go":
             # Comparing pools can take longer than Go's authorization lifetime.
@@ -383,7 +395,13 @@ def action(name, request):
         selected=panel["assignment"]
         snapshot=asyncio.run(live_snapshot(selected)) if selected["provider"]=="codex" else None
     if name == "retry-go":
-        return request_patch(task_id, panel["prompt"], snapshot, choice=choice, retry_operation_id=retry["id"])
+        if switch_go_model:
+            route, stage, skipped = choice
+            choice = route, stage, [{**retry["reconciliation"], "route": retry["route"],
+                                     "model": retry["model"], "provider": retry["provider"],
+                                     "reason": "confirmed output token limit"}, *skipped]
+        return request_patch(task_id, panel["prompt"], snapshot, choice=choice, retry_operation_id=retry["id"],
+                             switch_go_model=switch_go_model)
     if name == "launch":
         return propose_patch(task_id, panel["prompt"], snapshot, choice=choice)
     if name == "answer":

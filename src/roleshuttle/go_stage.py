@@ -40,6 +40,12 @@ def configured_stage():
     return GoStage(_key)
 
 
+class GoTerminalLength(ValueError):
+    def __init__(self, receipt):
+        super().__init__("OpenCode Go reached its response token limit")
+        self.receipt = receipt
+
+
 class GoStreamLimitError(ValueError):
     messages = {
         "size_limit": "OpenCode Go stream exceeded the 4 MiB response size limit",
@@ -353,6 +359,8 @@ class GoStage:
                 watcher.join(timeout=5)
             connection.close()
         if result is not None:
+            if terminal_receipt and terminal_receipt["finish_reason"] == "length":
+                result["id"] = terminal_receipt["response_id"]
             return result
         if disconnected.is_set():
             raise GoClientDisconnected(response_id)
@@ -385,14 +393,20 @@ class GoStage:
             usage = value["usage"]
             evidence = subscription_billing(usage)
             choice, = value["choices"]
+            if value["model"] != model or not isinstance(choice, dict):
+                raise ValueError("OpenCode Go returned an unexpected model or response")
             if choice.get("finish_reason") == "length":
-                raise ValueError("OpenCode Go reached its response token limit")
-            text = choice["message"]["content"]
-            if (value["model"] != model or choice.get("finish_reason") != "stop"
-                    or not isinstance(text, str) or choice["message"].get("tool_calls")):
+                response_id = value.get("id")
+                if isinstance(response_id, str) and re.fullmatch(r"[A-Za-z0-9._:/-]{1,200}", response_id):
+                    raise GoTerminalLength({"response_id": response_id, "finish_reason": "length", **evidence})
+                raise ValueError("OpenCode Go response reached its token limit without matching terminal evidence")
+            message = choice["message"]
+            if (choice.get("finish_reason") != "stop" or not isinstance(message, dict)
+                    or not isinstance(message.get("content"), str) or message.get("tool_calls")):
                 raise ValueError("OpenCode Go returned an unexpected model or response")
         except (KeyError, TypeError):
             raise ValueError("OpenCode Go response is missing model or billing evidence") from None
+        text = message["content"]
         status = "returned"
         if text.startswith("QUESTION:"):
             status, text = "needs_input", text.removeprefix("QUESTION:").strip()

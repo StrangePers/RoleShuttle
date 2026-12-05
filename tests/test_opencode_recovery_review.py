@@ -119,6 +119,12 @@ class RecoveryReviewTests(unittest.TestCase):
         }, "empty")
         save_settings({"roles": {role: {"provider": "opencode_go", "model_id": role}
                                  for role in ("reviewer", "implementer")}, "lanes": {}}, "empty")
+        advanced = review.advanced_settings.defaults()
+        advanced["fallbacks"]["roles"] = {
+            "reviewer": [{"provider": "opencode_go", "model_id": "qwen4-max"}],
+            "implementer": [{"provider": "opencode_go", "model_id": "deepseek-v4.1-flash"}],
+        }
+        review.advanced_settings.save(advanced, "empty")
 
         def edit(old, new):
             return json.dumps([{"path": "window.py", "old": old, "new": new}])
@@ -134,9 +140,10 @@ class RecoveryReviewTests(unittest.TestCase):
 
         class Stage:
             finish_reason = "stop"
+            task_timeout = 150
 
-            def __init__(self, _):
-                pass
+            def __init__(self, key):
+                self.key = key
 
             def check_model(self, _):
                 pass
@@ -147,6 +154,11 @@ class RecoveryReviewTests(unittest.TestCase):
             def complete(self, key, model, prompt, **kwargs):
                 self.identity = key
                 self.returned_model = model
+                if model in {"reviewer", "implementer"}:
+                    raise review.GoTerminalLength({
+                        "response_id": key, "finish_reason": "length",
+                        "billing_source": "go-plus", "balance_cost": 0,
+                    })
                 prompts.append(prompt)
                 return {"status": "returned", "result": next(replies),
                         "usage": {"billing_source": "go-plus", "balance_cost": 0}}
@@ -180,6 +192,14 @@ class RecoveryReviewTests(unittest.TestCase):
             self.assertIn("verified_checks_on_final_candidate", prompts[-1])
             self.assertEqual(final["rejected_review"], denied["id"])
             self.assertIn(denied["review"], prompts[-1])
+            self.assertEqual((initial["returned_model"], followup["returned_model"], final["returned_model"]),
+                             ("qwen4-max", "deepseek-v4.1-flash", "qwen4-max"))
+            self.assertEqual(final["go_failure"]["model_id"], "reviewer")
+            self.assertEqual(followup["go_failure"]["model_id"], "implementer")
+            with self.assertRaisesRegex(ValueError, "Unverified primary Go failure"):
+                apply_approved.confirm({**final, "go_failure": {**final["go_failure"], "balance_cost": 1}}, "reviewer")
+            self.assertEqual(review.run(checkout, "session", correction_receipt=followup["id"],
+                                        check_receipt=check), final)
             result = apply_approved.apply(checkout, "session", final["id"])
         self.assertEqual(len(prompts), 5)
         self.assertEqual(result["diff_sha256"], final["diff_sha256"])

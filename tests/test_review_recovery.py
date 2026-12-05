@@ -7,6 +7,7 @@ import tempfile
 import time
 from urllib.error import HTTPError, URLError
 import unittest
+from unittest.mock import Mock
 
 from roleshuttle.opencode import request_review as review
 
@@ -59,6 +60,74 @@ class RecoveryTests(unittest.TestCase):
             stage.complete("fixture", "kimi-test", "review", **parameters)
         self.assertEqual([8192, 16384], [body["max_tokens"] for body in bodies])
         self.assertEqual({body["model"] for body in bodies}, {"kimi-test"})
+
+    def test_terminal_failure_switches_only_once_and_replays_the_saved_review(self):
+        primary = review.ReviewStage("fake")
+        primary.authorized_at = time.monotonic()
+        primary.open_request = Mock(return_value=io.BytesIO(json.dumps({
+            **self.response(), "choices": [{"finish_reason": "length"}],
+        }).encode()))
+        backup = review.ReviewStage("fake")
+        backup.authorized_at = time.monotonic()
+        calls = []
+        def complete_backup(request, **kwargs):
+            calls.append(request.get_header("X-opencode-session"))
+            receipt = self.read()
+            self.assertEqual(receipt["state"], "requesting")
+            self.assertEqual(receipt["go_failure"]["response_id"], "completion-test")
+            self.assertEqual(receipt["go_fallback"]["model_id"], "backup-test")
+            return io.BytesIO(json.dumps({
+                **self.response(), "model": "backup-test", "id": "backup-completion",
+            }).encode())
+        backup.open_request = complete_backup
+        prompt = "review"
+        record = dict(id="a"*64, state="requesting", started=review.now(), role="reviewer",
+                      assigned={"provider": "opencode_go", "model_id": "kimi-test"},
+                      correction_receipt="b"*64, prompt_sha256=review.digest(prompt))
+        admit = Mock(return_value=("backup-test", backup, "routing-revision"))
+        result = review.submit_review(self.path, record.copy(), primary, "kimi-test", prompt, admit_fallback=admit)
+        self.assertEqual("backup-test", result["returned_model"])
+        self.assertEqual("approve", result["decision"])
+        self.assertEqual(result, review.submit_review(
+            self.path, record.copy(), primary, "kimi-test", prompt, admit_fallback=admit))
+        admit.assert_called_once()
+        self.assertEqual(1, len(calls))
+        self.assertNotEqual(calls[0], record["id"])
+
+    def test_both_models_reach_output_cap_without_a_third_submission(self):
+        def limited_stage(model, response_id):
+            stage = review.ReviewStage("fake")
+            stage.authorized_at = time.monotonic()
+            stage.open_request = Mock(return_value=io.BytesIO(json.dumps({
+                **self.response(), "model": model, "id": response_id,
+                "choices": [{"finish_reason": "length"}],
+            }).encode()))
+            return stage
+
+        primary = limited_stage("kimi-test", "primary-completion")
+        backup = limited_stage("backup-test", "backup-completion")
+        admit = Mock(return_value=("backup-test", backup, "routing-revision"))
+        prompt = "review"
+        record = dict(id="a" * 64, state="requesting", started=review.now(),
+                      prompt_sha256=review.digest(prompt))
+
+        with self.assertRaises(review.GoTerminalLength):
+            review.submit_review(self.path, record.copy(), primary, "kimi-test", prompt, admit_fallback=admit)
+        receipt = self.read()
+        self.assertEqual(receipt["state"], "terminal_failure")
+        for field, response_id in (("go_failure", "primary-completion"),
+                                   ("fallback_failure", "backup-completion")):
+            self.assertEqual(receipt[field]["response_id"], response_id)
+            self.assertEqual(receipt[field]["finish_reason"], "length")
+            self.assertEqual(receipt[field]["balance_cost"], 0)
+
+        before = self.path.read_bytes()
+        with self.assertRaisesRegex(ValueError, "requires reconciliation"):
+            review.submit_review(self.path, record.copy(), primary, "kimi-test", prompt, admit_fallback=admit)
+        self.assertEqual(before, self.path.read_bytes())
+        admit.assert_called_once()
+        primary.open_request.assert_called_once()
+        backup.open_request.assert_called_once()
 
     def test_pre_send_network_failures_then_completed_receipt_replay(self):
         for error, reason in ((ConnectionRefusedError(), "connection_refused"),

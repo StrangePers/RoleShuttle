@@ -12,8 +12,8 @@ import sys
 from urllib.error import URLError
 from uuid import uuid4
 
-from roleshuttle import advanced_settings, model_settings
-from roleshuttle.go_stage import COMPLETIONS, GoStage, configured_stage
+from roleshuttle import advanced_settings, launch_routing, model_settings
+from roleshuttle.go_stage import COMPLETIONS, GoStage, GoTerminalLength, configured_stage
 from roleshuttle.local_tasks import resolve_project
 from roleshuttle.local_worktrees import _operation_lock
 from roleshuttle.profile import profile_home
@@ -90,6 +90,61 @@ def save(path, data):
         f.flush()
         os.fsync(f.fileno())
     os.replace(temporary, path)
+
+
+def admit_go_fallback(stage, role, assigned, advanced, verify, *, exclude=None):
+    assignments = model_settings.effective_fallbacks("roles", role, assigned, advanced["settings"]["fallbacks"])
+    for assignment in assignments:
+        model = assignment["model_id"]
+        if (assignment["provider"] != "opencode_go" or model in {assigned["model_id"], exclude}
+                or model.endswith(("-free", ":free"))):
+            continue
+        if role == "reviewer" and not launch_routing.quality_ok(
+                {"provider": "opencode_go", "model": model}, "critical", mode="configured"):
+            continue
+        candidate = ReviewStage(stage.key)
+        candidate.task_timeout = stage.task_timeout
+        try:
+            advanced_settings.enforce_go(model, advanced)
+            candidate.check_model(model)
+        except (ValueError, OSError, TimeoutError):
+            continue
+        verify()
+        if (advanced_settings.read()["revision"] != advanced["revision"]
+                or model_settings.read_settings()["settings"]["roles"].get(role) != assigned):
+            raise ValueError("OpenCode Go routing changed before fallback submission")
+        candidate.authorize()
+        return model, candidate, advanced["revision"]
+    raise ValueError("No admissible OpenCode Go fallback after the confirmed output limit")
+
+
+def submit_go_attempt(path, record, stage, model, prompt, admit_fallback, **limits):
+    try:
+        return stage.complete(record["id"], model, prompt, **limits), stage
+    except GoTerminalLength as error:
+        if getattr(stage, "identity", None) != error.receipt["response_id"]:
+            raise ValueError("OpenCode Go terminal receipt did not match the submitted request") from error
+        record.update(state="terminal_failure", finished=now(), go_failure={**error.receipt, "model_id": model})
+        save(path, record)
+        if admit_fallback is None:
+            raise
+        model, backup, revision = admit_fallback()
+        request_id = uuid4().hex
+        record.update(state="requesting", go_fallback={
+            "model_id": model, "request_id": request_id, "advanced_revision": revision,
+        })
+        save(path, record)
+        try:
+            return backup.complete(request_id, model, prompt, **limits), backup
+        except GoTerminalLength as failure:
+            record.update(state="terminal_failure", finished=now(),
+                          response_id=failure.receipt["response_id"], fallback_failure=failure.receipt)
+            save(path, record)
+            raise
+        except Exception:
+            record.update(state="unconfirmed", finished=now(), response_id=getattr(backup, "identity", None))
+            save(path, record)
+            raise
 
 
 class SourceMismatch(ValueError):
@@ -215,7 +270,10 @@ def run(directory, session, expected_base=None, expected_diff=None, correction_r
     if assigned.get("provider") != "opencode_go" or not assigned.get("model_id"):
         raise ValueError("This adapter requires an assigned OpenCode Go reviewer")
     model = assigned["model_id"]
-    advanced_settings.enforce_go(model)
+    if view.get("implementer_used_fallback") and view.get("implementer_model") == model:
+        raise ValueError("Select a reviewer different from the model that produced the correction")
+    advanced = advanced_settings.read()
+    advanced_settings.enforce_go(model, advanced)
     identity = [session, project["id"], project["revision"], base, fingerprint, model]
     if correction_receipt is not None:
         identity.append(correction_receipt)
@@ -309,10 +367,24 @@ def run(directory, session, expected_base=None, expected_diff=None, correction_r
               "snapshot_fingerprint": view["fingerprint"], "prompt_sha256": digest(prompt),
               "allow_extra_usage": False, "provider_useBalance": False}
     record.update(context)
-    return submit_review(path, record, stage, model, prompt)
+
+    def verify_fallback():
+        observed_project, observed_base, observed_view = inspect()
+        if (review_epoch(directory) != epoch or
+                (observed_project["revision"], observed_base, observed_view["fingerprint"]) !=
+                (project["revision"], base, view["fingerprint"])):
+            raise ValueError("Candidate or project changed before review fallback")
+        if correction_receipt is not None and recorded_rereview_prompt(base, observed_view, record) != prompt:
+            raise ValueError("Review evidence changed before fallback")
+
+    def admit_fallback():
+        return admit_go_fallback(stage, "reviewer", assigned, advanced, verify_fallback,
+                                 exclude=view.get("implementer_model"))
+
+    return submit_review(path, record, stage, model, prompt, admit_fallback=admit_fallback)
 
 
-def submit_review(path, record, stage, model, prompt):
+def submit_review(path, record, stage, model, prompt, *, admit_fallback=None):
     key = record["id"]
     with _operation_lock(path.parent.parent, "opencode-review-" + key):
         if path.exists():
@@ -324,6 +396,7 @@ def submit_review(path, record, stage, model, prompt):
                 return old
             if old["state"] == "unconfirmed" and old.get("response_id"):
                 original = old["response_id"]
+                model = old.get("go_fallback", {}).get("model_id", model)
                 evidence = stage.lookup_completion(original, model, include_result=True)
                 if "result" not in evidence:
                     raise ValueError("Existing review requires reconciliation: " + key)
@@ -341,9 +414,11 @@ def submit_review(path, record, stage, model, prompt):
         # Publish a durable reservation before sending. An interrupted request stays reserved.
         save(path, record)
         try:
-            result = stage.complete(key, model, prompt)
+            result, stage = submit_go_attempt(path, record, stage, model, prompt, admit_fallback)
             complete_receipt(record, result, stage.identity, stage.returned_model, stage.finish_reason)
         except Exception:
+            if record["state"] != "requesting":
+                raise
             if stage.delivery == "not_sent":
                 record.update(state="not_sent", finished=now(), failure=stage.transport_error or "local_admission")
                 save(path, record)
