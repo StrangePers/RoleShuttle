@@ -4,6 +4,7 @@ import hmac
 from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 from importlib.resources import files
 import json
+import logging
 import secrets
 from socket import SHUT_RDWR
 import sqlite3
@@ -11,7 +12,7 @@ from threading import Thread, Timer
 from time import monotonic
 import webbrowser
 
-from . import advanced_settings, checkout_page, local_panel, project_registration
+from . import advanced_settings, checkout_page, free_catalog_panel, local_panel, project_registration
 from .local_tasks import discover_project
 from .model_settings import EFFORTS, LANES, PROVIDERS, ROLES, RevisionConflict
 from .model_settings import preset_assignments, preset_fallbacks, read_settings, save_settings
@@ -164,6 +165,8 @@ class SettingsHandler(BaseHTTPRequestHandler):
             if not isinstance(request, dict) or set(request) != {"revision", "settings"} or not isinstance(request["revision"], str):
                 raise ValueError("Expected a settings revision")
             self.json_reply(200, save_settings(request["settings"], request["revision"]))
+        except free_catalog_panel.CacheAccessError as error:
+            self.json_reply(503, {"error": str(error), "code": "opencode_free_cache_access_denied"})
         except RevisionConflict as error:
             self.json_reply(409, {"error": str(error)})
         except ValueError as error:
@@ -183,6 +186,11 @@ class SettingsServer(ThreadingHTTPServer):
         self.autonomous_tasks = autonomous_tasks
         self.project_registration = project_registration.ProjectRegistration()
         self.history_url = history_url
+        if autonomous_tasks:
+            try:
+                free_catalog_panel.check_cache_read_access()
+            except free_catalog_panel.CacheAccessError as error:
+                logging.getLogger(__name__).warning("%s", error)
 
 
 CHECKOUT_PREFILL = "/api/checkout"

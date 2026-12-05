@@ -95,6 +95,57 @@ class ModelSettingsTests(unittest.TestCase):
             self.assertEqual(main(["codex-stage", "--role", "implementer", "--input", str(text), "--use-profile"]), 0)
         call.assert_awaited_once_with("implementer", "Example task", model="saved-model", effort="high")
 
+    def test_free_cache_access_denial_at_startup_and_in_panel(self):
+        profile = self.root / "target"
+        profile.mkdir()
+        (profile / "opencode-free-native.enabled").touch()
+        cache = profile / "opencode-free-native-verified.json"
+        cache.write_bytes(b"{}")
+        original_read = Path.read_bytes
+
+        def read_bytes(path):
+            if path == cache:
+                raise PermissionError("private filesystem detail")
+            return original_read(path)
+
+        def post(server, action, payload):
+            connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=3)
+            try:
+                headers = {"Authorization": "Bearer " + server.token, "Origin": server.origin,
+                           "Content-Type": "application/json"}
+                connection.request("POST", "/api/local/" + action, json.dumps(payload), headers)
+                response = connection.getresponse()
+                return response.status, json.loads(response.read())
+            finally:
+                connection.close()
+
+        with patch.object(Path, "read_bytes", read_bytes):
+            with self.assertLogs("roleshuttle.settings_server", level="WARNING") as log:
+                server = SettingsServer(0, autonomous_tasks=True)
+            self.assertIn(cache.name, log.output[0])
+            self.assertNotIn("private filesystem detail", log.output[0])
+
+            with server, patch("roleshuttle.free_catalog_panel.bridge") as bridge:
+                bridge.return_value = ["opencode/example-free"]
+                thread = threading.Thread(target=server.serve_forever, daemon=True)
+                thread.start()
+                try:
+                    for action, payload in (("free-catalog", {}), ("free-probe", {"model": "opencode/example-free"})):
+                        status, data = post(server, action, payload)
+                        self.assertEqual(status, 503)
+                        self.assertEqual(data["code"], "opencode_free_cache_access_denied")
+                        self.assertIn(cache.name, data["error"])
+                        self.assertNotIn(str(profile), data["error"])
+                    bridge.assert_not_called()
+                    with patch.object(Path, "read_bytes", original_read):
+                        status, data = post(server, "free-catalog", {})
+                    self.assertEqual(status, 200)
+                    self.assertEqual(data["authorization"], "native")
+                finally:
+                    server.shutdown()
+                    thread.join(3)
+        self.assertEqual(cache.read_bytes(), b"{}")
+
     def test_http_authorization_and_revision_conflict(self):
         server = SettingsServer(0)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
