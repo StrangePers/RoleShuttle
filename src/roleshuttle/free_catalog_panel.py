@@ -13,17 +13,46 @@ _state_lock = RLock()
 _VERIFIED_TTL = 86400
 
 
+class CacheAccessError(PermissionError):
+    def __init__(self, path, operation):
+        super().__init__(
+            f"RoleShuttle cannot {operation} the OpenCode Free cache ({path.name}). "
+            "Check the file and profile folder permissions for the account that starts RoleShuttle."
+        )
+
+
 def state_path(kind):
     prefix = "opencode-free-native" if enabled() else "opencode-free"
     return profile_home() / f"{prefix}-{kind}.json"
+
+
+def read_cache(path):
+    try:
+        return path.read_bytes()
+    except FileNotFoundError:
+        return b"{}"
+    except PermissionError as error:
+        raise CacheAccessError(path, "read") from error
+
+
+def check_cache_read_access():
+    for kind in ("verified", "retry"):
+        read_cache(state_path(kind))
+
+
+def write_cache(path, value):
+    try:
+        write_json(path, value)
+    except PermissionError as error:
+        raise CacheAccessError(path, "update") from error
 
 
 def verified_guest_observations():
     path = state_path("verified")
     with _state_lock:
         try:
-            verified = json.loads(path.read_bytes())
-        except (FileNotFoundError, ValueError):
+            verified = json.loads(read_cache(path))
+        except ValueError:
             return {}
         if not isinstance(verified, dict):
             return {}
@@ -43,16 +72,16 @@ def remember_guest_limit(model, limit):
         path = state_path("retry")
         if limit.retry_at:
             deadlines = retry_deadlines(path)
-            write_json(path, {**deadlines, model: limit.retry_at})
+            write_cache(path, {**deadlines, model: limit.retry_at})
         verified = verified_guest_observations()
         verified.pop(model, None)
-        write_json(state_path("verified"), verified)
+        write_cache(state_path("verified"), verified)
 
 
 def retry_deadlines(path):
     try:
-        deadlines = json.loads(path.read_bytes())
-    except (FileNotFoundError, ValueError):
+        deadlines = json.loads(read_cache(path))
+    except ValueError:
         return {}
     if not isinstance(deadlines, dict):
         return {}
@@ -63,10 +92,11 @@ def retry_deadlines(path):
 def action(name, request):
     path = state_path("retry")
     if name == "free-catalog":
-        models = bridge("guest_catalog")
         deadlines = retry_deadlines(path)
+        verified = verified_guest_models()
+        models = bridge("guest_catalog")
         return {"models": models, "retry_at": {m: deadlines[m] for m in models if m in deadlines},
-                "verified": sorted(verified_guest_models().intersection(models)), "checked_at": time.time(),
+                "verified": sorted(verified.intersection(models)), "checked_at": time.time(),
                 "authorization": "native" if enabled() else "guest"}
     model = request.get("model")
     if not isinstance(model, str) or len(model) > 180 or not model.startswith("opencode/"):
@@ -77,6 +107,7 @@ def action(name, request):
         deadlines = retry_deadlines(path)
         if model in deadlines:
             return {"status": "rate_limited", "retry_at": deadlines[model]}
+        check_cache_read_access()
         # The bridge rechecks the exact ID against a fresh isolated catalog.
         try:
             answer = bridge("complete", model=model, prompt="Return exactly OK.")
@@ -87,7 +118,7 @@ def action(name, request):
             raise ValueError("OpenCode Free did not return the expected test response")
         with _state_lock:
             verified = {**verified_guest_observations(), model: time.time()}
-            write_json(state_path("verified"), verified)
+            write_cache(state_path("verified"), verified)
         return {"status": "available", "verified": True}
     finally:
         _probe.release()
