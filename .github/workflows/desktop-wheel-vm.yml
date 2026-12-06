@@ -1,0 +1,65 @@
+name: Validate desktop wheel bytes on Windows VM
+on:
+  push:
+    branches: [codex/rs076-cache-vm-acceptance]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.13'
+      - name: Build from main and verify the installed release wheel
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $source = '8a5f99bfe430975286bae697be45a868ee0e3aa3'
+          $r = Join-Path $env:RUNNER_TEMP 'rs-desktop-release'
+          New-Item -ItemType Directory $r | Out-Null
+          git archive --format=zip -o "$r/source.zip" $source
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Expand-Archive "$r/source.zip" "$r/source"
+          $spec = "$r/source/pyproject.toml"
+          $original = Get-Content -Raw $spec
+          $old = 'version = "0.1.0a19+mcp.3.desktop.2.gofallback.1.rs07.6.main.1"'
+          if (!$original.Contains($old)) { throw "Unexpected source version" }
+          [IO.File]::WriteAllText($spec, $original.Replace($old, 'version = "0.1.0a19+mcp.3.desktop.2.gofallback.1.rs07.6.main.2"'))
+          $env:SOURCE_DATE_EPOCH = git show -s --format=%ct $source
+          python -m venv "$r/build"
+          & "$r/build/Scripts/python.exe" -m pip install setuptools==84.2.1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & "$r/build/Scripts/python.exe" -m pip wheel --no-build-isolation --no-deps --wheel-dir $r "$r/source"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $wheel = (Get-ChildItem "$r/*.whl").FullName
+          $sha = (Get-FileHash $wheel).Hash.ToLowerInvariant()
+          "$sha  $(Split-Path -Leaf $wheel)" | Set-Content "$r/SHA256SUMS.txt" -Encoding ascii
+          python -m venv "$r/runtime"
+          $runtime = "$r/runtime/Scripts/python.exe"
+          & $runtime -m pip install "$wheel[mcp]"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:ROLESHUTTLE_HOME = "$r/profile"
+          $env:AGENT_CONSOLE_EXTRA_USAGE = '0'
+          & $runtime -I -B .github/scripts/verify-desktop-wheel.py "$r/source" $wheel
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          foreach ($test in @('test_task_mcp.py','test_native_opencode_free.py','test_model_settings.py','test_review_pilot.py','test_mcp_tools.py','test_opencode_install.py','test_task_mcp_recovery.py','test_fallback_routing.py','test_go_stream.py','test_opencode_recovery_review.py','test_review_recovery.py')) {
+            & $runtime -I -B -m unittest discover -s "$r/source/tests" -p $test -v
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          & $runtime -I -B .github/scripts/verify-free-cache-acl.py "$r/cache-acl-verification.json"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node --test "$r/source/tests/opencode-mcp-readiness.test.mjs"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: verified-desktop-wheel
+          path: |
+            ${{ runner.temp }}/rs-desktop-release/*.whl
+            ${{ runner.temp }}/rs-desktop-release/SHA256SUMS.txt
+            ${{ runner.temp }}/rs-desktop-release/cache-acl-verification.json
+          if-no-files-found: error
